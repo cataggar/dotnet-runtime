@@ -1352,6 +1352,83 @@ int32_t SystemNative_Poll(PollEvent* pollEvents, uint32_t eventCount, int32_t mi
     return Common_Poll(pollEvents, eventCount, milliseconds, triggered);
 }
 
+#if defined(TARGET_WASI)
+// The C library that wazig links for WASI 0.3 extends poll() with this. Other C libraries do not have it.
+struct __wazig_waitable
+{
+    int32_t waitable;
+    int32_t event;
+    uint32_t payload;
+};
+__attribute__((weak)) int __wazig_poll_waitables(struct pollfd* fds, nfds_t nfds, int timeout, struct __wazig_waitable* waitables, size_t waitables_len);
+
+c_static_assert(sizeof(WasiWaitable) == sizeof(struct __wazig_waitable));
+c_static_assert(offsetof(WasiWaitable, Handle) == offsetof(struct __wazig_waitable, waitable));
+c_static_assert(offsetof(WasiWaitable, Event) == offsetof(struct __wazig_waitable, event));
+c_static_assert(offsetof(WasiWaitable, Payload) == offsetof(struct __wazig_waitable, payload));
+
+int32_t SystemNative_WasiPollWaitables(PollEvent* pollEvents, uint32_t eventCount, WasiWaitable* waitables, uint32_t waitableCount, int32_t milliseconds, uint32_t* triggered)
+{
+    if ((pollEvents == NULL && eventCount > 0) || (waitables == NULL && waitableCount > 0) || triggered == NULL)
+    {
+        return Error_EFAULT;
+    }
+
+    *triggered = 0;
+
+    if (milliseconds < -1)
+    {
+        return Error_EINVAL;
+    }
+
+    if (__wazig_poll_waitables == NULL)
+    {
+        return Error_ENOTSUP;
+    }
+
+    struct pollfd stackBuffer[64];
+    struct pollfd* pollfds = stackBuffer;
+    if (eventCount > ARRAY_SIZE(stackBuffer))
+    {
+        pollfds = (struct pollfd*)calloc(eventCount, sizeof(*pollfds));
+        if (pollfds == NULL)
+        {
+            return Error_ENOMEM;
+        }
+    }
+
+    for (uint32_t i = 0; i < eventCount; i++)
+    {
+        pollfds[i].fd = pollEvents[i].FileDescriptor;
+        pollfds[i].events = Common_ConvertPollEventsPalToPlatform(pollEvents[i].Events);
+        pollfds[i].revents = 0;
+    }
+
+    int rv;
+    while ((rv = __wazig_poll_waitables(pollfds, (nfds_t)eventCount, milliseconds, (struct __wazig_waitable*)waitables, waitableCount)) < 0 && errno == EINTR);
+
+    int32_t error = Error_SUCCESS;
+    if (rv < 0)
+    {
+        error = ConvertErrorPlatformToPal(errno);
+    }
+    else
+    {
+        *triggered = (uint32_t)rv;
+        for (uint32_t i = 0; i < eventCount; i++)
+        {
+            pollEvents[i].TriggeredEvents = Common_ConvertPollEventsPlatformToPal(pollfds[i].revents);
+        }
+    }
+
+    if (pollfds != stackBuffer)
+    {
+        free(pollfds);
+    }
+
+    return error;
+}
+#endif
 int32_t SystemNative_PosixFAdvise(intptr_t fd, int64_t offset, int64_t length, int32_t advice)
 {
 #if HAVE_POSIX_ADVISE

@@ -2991,6 +2991,9 @@
     <Compile Include="$(CommonPath)Interop\Wasi\System.Native\Interop.HandleEvents.cs">
       <Link>Common\Interop\Wasi\System.Native\Interop.HandleEvents.cs</Link>
     </Compile>
+    <Compile Include="$(CommonPath)Interop\Wasi\System.Native\Interop.WasiPollWaitables.cs">
+      <Link>Common\Interop\Wasi\System.Native\Interop.WasiPollWaitables.cs</Link>
+    </Compile>
   </ItemGroup>
   <ItemGroup Condition="'$(TargetsUnix)' != 'true' and '$(TargetsWasi)' != 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\UnixHandleAsyncContext.Results.cs" />
@@ -3085,6 +3088,7 @@
   <ItemGroup Condition="'$(TargetsWasi)' == 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Thread.Wasi.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Wasi\WasiEventLoop.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Wasi\WasiEventLoop.Waitables.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Wasi\WasiFinalizerScheduler.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Wasi\WasiPoll.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Wasi\WasiPollWorld.wit.Imports.wasi.clocks.v0_2_8.IMonotonicClockImports.cs" />

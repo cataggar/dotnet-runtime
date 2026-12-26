@@ -19,6 +19,17 @@ namespace System.Threading
             WasiEventLoop.RegisterWasiPollHook(state, beforePollHook, onResolveCallback, cancellationToken);
         }
 
+        // for WASI 0.3, instead of the two methods above
+        internal static bool GetUsesWasiWaitables()
+        {
+            return WasiEventLoop.UsesWaitables;
+        }
+
+        internal static Task<uint> RegisterWasiWaitable(int waitable, Func<int, uint> cancelOperation, CancellationToken cancellationToken)
+        {
+            return WasiEventLoop.RegisterWaitable(waitable, cancelOperation, cancellationToken);
+        }
+
         internal static T PollWasiEventLoopUntilResolved<T>(Task<T> mainTask)
         {
             return WasiEventLoop.PollWasiEventLoopUntilResolved<T>(mainTask);

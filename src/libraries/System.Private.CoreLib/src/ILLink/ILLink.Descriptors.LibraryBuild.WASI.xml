@@ -5,6 +5,8 @@
 		<type fullname="System.Threading.Thread">
 			<method name="RegisterWasiPollableHandle" />
 			<method name="RegisterWasiPollHook" />
+			<method name="GetUsesWasiWaitables" />
+			<method name="RegisterWasiWaitable" />
 			<method name="PollWasiEventLoopUntilResolved" />
 			<method name="PollWasiEventLoopUntilResolvedVoid" />
 		</type>

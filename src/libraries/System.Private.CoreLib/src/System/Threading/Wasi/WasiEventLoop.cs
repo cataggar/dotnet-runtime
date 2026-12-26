@@ -2,32 +2,26 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using WasiPollWorld.wit.Imports.wasi.io.v0_2_8;
 using Pollable = WasiPollWorld.wit.Imports.wasi.io.v0_2_8.IPollImports.Pollable;
 using MonotonicClockInterop = WasiPollWorld.wit.Imports.wasi.clocks.v0_2_8.IMonotonicClockImports;
-using static Interop;
 
 namespace System.Threading
 {
-    internal static class WasiEventLoop
+    // This loop waits for WASI 0.2 pollables. WasiEventLoop.Waitables.cs has the loop for WASI 0.3.
+    internal static partial class WasiEventLoop
     {
         // TODO: if the Pollable never resolves and and the Task is abandoned
         // it will be leaked and stay in this list forever.
         // it will also keep the Pollable handle alive and prevent it from being disposed
         private static readonly List<PollableHolder> s_pollables = new();
         private static readonly List<PollHook> s_hooks = new();
-        private static readonly List<DescriptorHook> s_descriptorHooks = new();
         private static bool s_checkScheduled;
         private static Pollable? s_resolvedPollable;
         private static Task? s_mainTask;
         private static int s_consecutiveNonBlockingPolls;
         private const int NonBlockingPollsBeforeFreshPollable = 64;
-        // poll() can't wait for a wasi:io pollable, nor the other way around. When both are pending, the loop
-        // blocks in poll() for this long and then checks the pollables. It doubles while nothing is ready.
-        private static int s_mixedPollTimeoutMs = 1;
-        private const int MaxMixedPollTimeoutMs = 16;
 
         internal static Task RegisterWasiPollableHandle(int handle, bool ownsPollable, CancellationToken cancellationToken)
         {
@@ -39,6 +33,8 @@ namespace System.Threading
 
         internal static Task RegisterWasiPollable(Pollable pollable, bool ownsPollable, CancellationToken cancellationToken)
         {
+            ThrowIfUsesWaitables();
+
             // this will register the pollable holder into s_pollables
             var holder = new PollableHolder(pollable, ownsPollable, cancellationToken);
             s_pollables.Add(holder);
@@ -50,6 +46,8 @@ namespace System.Threading
 
         internal static void RegisterWasiPollHook(object? state, Func<object?, IList<int>> beforePollHook, Action<object?> onResolveCallback, CancellationToken cancellationToken)
         {
+            ThrowIfUsesWaitables();
+
             // this will register the poll hook into s_hooks
             var holder = new PollHook(state, beforePollHook, onResolveCallback, cancellationToken);
             s_hooks.Add(holder);
@@ -57,19 +55,6 @@ namespace System.Threading
             ScheduleCheck();
         }
 
-        /// <summary>
-        /// Registers a file descriptor to wait for with poll(), for C libraries that don't expose the pollables of their sockets.
-        /// </summary>
-        /// <param name="state">The state that is passed to the callbacks.</param>
-        /// <param name="beforePollHook">Gets the descriptor and the events to wait for. It is called before every poll and can return no events.</param>
-        /// <param name="onReadyCallback">Called with the events that occurred.</param>
-        /// <param name="cancellationToken">Unregisters the descriptor.</param>
-        internal static void RegisterDescriptorHook(object? state, Func<object?, PollEvent> beforePollHook, Action<object?, PollEvents> onReadyCallback, CancellationToken cancellationToken)
-        {
-            s_descriptorHooks.Add(new DescriptorHook(state, beforePollHook, onReadyCallback, cancellationToken));
-
-            ScheduleCheck();
-        }
 
         internal static T PollWasiEventLoopUntilResolved<T>(Task<T> mainTask)
         {
@@ -125,7 +110,7 @@ namespace System.Threading
 
         internal static void ScheduleCheck()
         {
-            if (!s_checkScheduled && (s_pollables.Count > 0 || s_hooks.Count > 0 || s_descriptorHooks.Count > 0))
+            if (!s_checkScheduled && (s_pollables.Count > 0 || s_hooks.Count > 0))
             {
                 s_checkScheduled = true;
                 ThreadPool.UnsafeQueueUserWorkItem(CheckPollables, null);
@@ -168,17 +153,6 @@ namespace System.Threading
                 }
             }
 
-            s_descriptorHooks.RemoveAll(static hook => hook.isDisposed);
-            bool hasDescriptors = false;
-            foreach (DescriptorHook hook in s_descriptorHooks)
-            {
-                if (hook.BeforePollHook(hook.State).Events != PollEvents.POLLNONE)
-                {
-                    hasDescriptors = true;
-                    break;
-                }
-            }
-
             s_pollables.Clear();
             s_hooks.Clear();
 
@@ -189,13 +163,13 @@ namespace System.Threading
                 // so we will append pollable resolved in 0ms
                 // in effect, the PollInterop.Poll would not block us
                 Pollable? freshPollable = null;
-                if (hasDescriptors || HasWorkToDo())
+                if (ThreadPool.PendingWorkItemCount > 0 || (s_mainTask != null && s_mainTask.IsCompleted))
                 {
                     resolvedPollableIndex = pending.Count;
                     // wasmtime only processes host I/O readiness when a poll can't complete immediately, so an
                     // already-resolved pollable in every poll can keep socket readiness from ever being reported.
                     // Periodically use a new zero-duration pollable instead, which isn't ready on its first check.
-                    if (++s_consecutiveNonBlockingPolls % NonBlockingPollsBeforeFreshPollable == 0 || hasDescriptors)
+                    if (++s_consecutiveNonBlockingPolls % NonBlockingPollsBeforeFreshPollable == 0)
                     {
                         freshPollable = MonotonicClockInterop.SubscribeDuration(0);
                         pending.Add(freshPollable);
@@ -220,11 +194,6 @@ namespace System.Threading
                 for (int i = 0; i < readyIndexes.Length; i++)
                 {
                     uint readyIndex = readyIndexes[i];
-                    if (readyIndex != resolvedPollableIndex)
-                    {
-                        s_mixedPollTimeoutMs = 1;
-                    }
-
                     if (readyIndex < holdersCount)
                     {
                         var holder = holders[(int)readyIndex];
@@ -256,76 +225,7 @@ namespace System.Threading
                 }
             }
 
-            if (hasDescriptors)
-            {
-                PollDescriptors();
-            }
-
             ScheduleCheck();
-        }
-
-        // if there is CPU-bound work to do, we should not block
-        private static bool HasWorkToDo() =>
-            ThreadPool.PendingWorkItemCount > 0 || (s_mainTask != null && s_mainTask.IsCompleted);
-
-        // This runs after the pollables because the callbacks can dispose them.
-        private static void PollDescriptors()
-        {
-            var hooks = new List<DescriptorHook>(s_descriptorHooks.Count);
-            var events = new List<PollEvent>(s_descriptorHooks.Count);
-            foreach (DescriptorHook hook in s_descriptorHooks)
-            {
-                PollEvent pollEvent = hook.isDisposed ? default : hook.BeforePollHook(hook.State);
-                if (pollEvent.Events != PollEvents.POLLNONE)
-                {
-                    hooks.Add(hook);
-                    events.Add(pollEvent);
-                }
-            }
-
-            if (hooks.Count == 0)
-            {
-                return;
-            }
-
-            int timeout = HasWorkToDo() ? 0 : s_pollables.Count > 0 || s_hooks.Count > 0 ? s_mixedPollTimeoutMs : -1;
-            Span<PollEvent> pollEvents = CollectionsMarshal.AsSpan(events);
-            uint triggered;
-            Error error;
-            unsafe
-            {
-                fixed (PollEvent* pollEventsPtr = pollEvents)
-                {
-                    error = Sys.Poll(pollEventsPtr, (uint)pollEvents.Length, timeout, &triggered);
-                }
-            }
-
-            if (error != Error.SUCCESS)
-            {
-                Environment.FailFast("Can't poll file descriptors: " + error);
-            }
-
-            if (triggered > 0)
-            {
-                s_mixedPollTimeoutMs = 1;
-            }
-            else if (timeout > 0)
-            {
-                s_mixedPollTimeoutMs = Math.Min(s_mixedPollTimeoutMs * 2, MaxMixedPollTimeoutMs);
-            }
-
-            for (int i = 0; i < pollEvents.Length && triggered > 0; i++)
-            {
-                if (pollEvents[i].TriggeredEvents != PollEvents.POLLNONE)
-                {
-                    triggered--;
-                    DescriptorHook hook = hooks[i];
-                    if (!hook.isDisposed)
-                    {
-                        hook.OnReadyCallback(hook.State, pollEvents[i].TriggeredEvents);
-                    }
-                }
-            }
         }
 
         private sealed class PollableHolder
@@ -383,38 +283,6 @@ namespace System.Threading
                 }
                 self.cancellationTokenRegistration.Dispose();
                 self.taskCompletionSource.TrySetCanceled(self.cancellationToken);
-            }
-        }
-
-        private sealed class DescriptorHook
-        {
-            public bool isDisposed;
-            public readonly object? State;
-            public readonly Func<object?, PollEvent> BeforePollHook;
-            public readonly Action<object?, PollEvents> OnReadyCallback;
-            private readonly CancellationTokenRegistration _cancellationTokenRegistration;
-
-            public DescriptorHook(object? state, Func<object?, PollEvent> beforePollHook, Action<object?, PollEvents> onReadyCallback, CancellationToken cancellationToken)
-            {
-                State = state;
-                BeforePollHook = beforePollHook;
-                OnReadyCallback = onReadyCallback;
-
-                // static method is used to avoid allocating a delegate
-                _cancellationTokenRegistration = cancellationToken.Register(Dispose, this);
-            }
-
-            private static void Dispose(object? s)
-            {
-                DescriptorHook self = (DescriptorHook)s!;
-                if (self.isDisposed)
-                {
-                    return;
-                }
-
-                // it will be removed from s_descriptorHooks on the next run
-                self.isDisposed = true;
-                self._cancellationTokenRegistration.Dispose();
             }
         }
 
