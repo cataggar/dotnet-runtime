@@ -4,16 +4,20 @@
 #include "pal_config.h"
 #include "pal_process.h"
 #include "pal_io.h"
+#include "pal_safecrt.h"
 #include "pal_utilities.h"
 
 #include <assert.h>
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/resource.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <wasi/wasip2.h>
 
 #include <minipal/getexepath.h>
 
@@ -128,34 +132,55 @@ char* SystemNative_GetProcessPath(void)
     return minipal_getexepath();
 }
 
-uint16_t SystemNative_WasiArgsSizesGet(size_t* argc, size_t* argvBufSize) __attribute__((__import_module__("wasi_snapshot_preview1"), __import_name__("args_sizes_get")));
-uint16_t SystemNative_WasiArgsGet(uint8_t** argv, uint8_t* argvBuf) __attribute__((__import_module__("wasi_snapshot_preview1"), __import_name__("args_get")));
-
 char** SystemNative_GetCommandLine(int32_t* argc)
 {
     *argc = 0;
 
-    size_t count;
-    size_t bufferSize;
-    if (SystemNative_WasiArgsSizesGet(&count, &bufferSize) != 0 || count > INT32_MAX ||
-        count > (SIZE_MAX - bufferSize) / sizeof(char*))
+    wasip2_list_string_t args;
+    environment_get_arguments(&args);
+
+    char** result = NULL;
+    size_t size = 0;
+    bool overflow = args.len > INT32_MAX || !multiply_s(args.len, sizeof(char*), &size);
+    for (size_t i = 0; i < args.len && !overflow; i++)
     {
-        return NULL;
+        // Each string needs a null terminator.
+        overflow = !add_s(size, args.ptr[i].len, &size) || !add_s(size, 1, &size);
     }
 
-    // args_get fills in both the pointers and the strings, so a single allocation can hold them all.
-    char** result = (char**)malloc(count * sizeof(char*) + bufferSize);
-    if (result == NULL)
+    // A single allocation holds both the pointers and the strings.
+    if (!overflow)
     {
-        return NULL;
+        result = (char**)malloc(size);
     }
 
-    if (SystemNative_WasiArgsGet((uint8_t**)result, (uint8_t*)(result + count)) != 0)
+    if (result != NULL)
     {
-        free(result);
-        return NULL;
+        char* current = (char*)(result + args.len);
+        for (size_t i = 0; i < args.len; i++)
+        {
+            result[i] = current;
+            memcpy(current, args.ptr[i].ptr, args.ptr[i].len);
+            current[args.ptr[i].len] = '\0';
+            current += args.ptr[i].len + 1;
+        }
+
+        *argc = (int32_t)args.len;
     }
 
-    *argc = (int32_t)count;
+    // Empty lists and strings have no allocation behind their pointer.
+    for (size_t i = 0; i < args.len; i++)
+    {
+        if (args.ptr[i].len > 0)
+        {
+            free(args.ptr[i].ptr);
+        }
+    }
+
+    if (args.len > 0)
+    {
+        free(args.ptr);
+    }
+
     return result;
 }
