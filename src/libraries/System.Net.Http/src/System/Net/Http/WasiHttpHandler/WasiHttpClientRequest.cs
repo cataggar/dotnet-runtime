@@ -41,7 +41,7 @@ namespace System.Net.Http
         {
             int handle = WasiHttpClientInterop.CreateRequest(request, requestUri, out int writableBody, out int writableTrailers);
             nint result = WasiHttpClientInterop.AllocateResult();
-            int wasiResponse;
+            int wasiResponse = 0;
             try
             {
                 uint state = WasiHttpClientInterop.Send(handle, result); // passes the ownership of the request
@@ -70,19 +70,20 @@ namespace System.Net.Http
                     WasiHttpClientImports.DropSubtask(subtask);
                 }
 
-                if ((state & SubtaskStateMask) != SubtaskReturned)
+                string? error = (state & SubtaskStateMask) == SubtaskReturned
+                    ? WasiHttpClientInterop.TakeResponse(result, out wasiResponse)
+                    : SR.net_http_request_aborted;
+                if (error is not null)
                 {
-                    // The request was canceled, or sending the content failed.
+                    // Canceling the request or failing to send its content aborts it, so those come before the host's error.
                     CancellationHelper.ThrowIfCancellationRequested(cancellationToken);
                     if (sendContentTask.IsCompleted)
                     {
                         await sendContentTask.ConfigureAwait(false);
                     }
 
-                    throw new HttpRequestException(SR.net_http_request_aborted);
+                    throw new HttpRequestException(error);
                 }
-
-                wasiResponse = WasiHttpClientInterop.TakeResponse(result);
             }
             finally
             {

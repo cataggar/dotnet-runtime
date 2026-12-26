@@ -174,15 +174,18 @@ namespace System.Net.Http
 
         internal static uint Send(int request, nint result) => WasiHttpClientImports.Send(request, (byte*)result);
 
-        /// <summary>Gets the response that <see cref="Send"/> returned, or throws for its error.</summary>
-        internal static int TakeResponse(nint result)
+        /// <summary>Gets the response that <see cref="Send"/> returned, or its error.</summary>
+        internal static string? TakeResponse(nint result, out int wasiResponse)
         {
+            byte* payload = (byte*)result + ResultPayloadOffset;
             if (((byte*)result)[0] != 0)
             {
-                throw new HttpRequestException(TakeErrorCode((byte*)result + ResultPayloadOffset));
+                wasiResponse = 0;
+                return TakeErrorCode(payload);
             }
 
-            return *(int*)((byte*)result + ResultPayloadOffset);
+            wasiResponse = *(int*)payload;
+            return null;
         }
 
         /// <summary>Adds the headers to the response, and drops the handle.</summary>
