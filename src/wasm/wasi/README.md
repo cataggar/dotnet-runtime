@@ -56,10 +56,9 @@ component. The runtime pack is the same in both cases. This is experimental:
 
 - It needs a wazig version newer than v1.0.0-beta.2. Set `WazigPath` if `wazig` is not on the `PATH`.
 - The WASI SDK is still needed to compile the per-application sources and for its C++ libraries.
-- Files, clocks and sockets use WASI 0.3. `HttpClient` and timers still import the WASI 0.2 interfaces
-  `wasi:http`, `wasi:io` and `wasi:clocks`, so the engine has to support both versions.
-- While a socket operation and a timer or HTTP request are pending together, the event loop checks them in
-  turn, at most 16 ms apart, because one call cannot wait for both.
+- The runtime and the framework only import WASI 0.3 interfaces. Application code can't wait for WASI 0.2
+  pollables, such as those of generated bindings for WASI 0.2 interfaces.
+- `HttpResponseMessage.TrailingHeaders` is not set, as with WASI 0.2.
 
 Run the component with the WASI 0.3 support of Wasmtime turned on:
 

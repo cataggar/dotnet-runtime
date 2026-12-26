@@ -24,11 +24,11 @@
     </ItemGroup>
     <PropertyGroup>
       <_WasiReadyToRunPInvokeManifest>$([MSBuild]::NormalizePath('$(IntermediateOutputPath)', 'R2R', 'pinvoke-modules.txt'))</_WasiReadyToRunPInvokeManifest>
-      <_PublishReadyToRunCrossgen2ExtraArgs>$(_PublishReadyToRunCrossgen2ExtraArgs);@(_WasiReadyToRunPInvokeModule->'--directpinvoke:%(Identity)', ';');@(DirectPInvokeList->'--directpinvokelist:%(FullPath)', ';')</_PublishReadyToRunCrossgen2ExtraArgs>
+      <_PublishReadyToRunCrossgen2ExtraArgs>$(_PublishReadyToRunCrossgen2ExtraArgs);@(_WasiReadyToRunPInvokeModule->'--directpinvoke:%(Identity)', ';');@(DirectPInvokeList->'--directpinvokelist:%(FullPath)', ';');@(_WasiExcludedImport->'--exclude-wasm-import:%(Identity)', ';')</_PublishReadyToRunCrossgen2ExtraArgs>
     </PropertyGroup>
     <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_WasiReadyToRunPInvokeManifest)'))" />
     <WriteLinesToFile File="$(_WasiReadyToRunPInvokeManifest)"
-                      Lines="@(_WasiReadyToRunPInvokeModule);@(DirectPInvokeList->'%(FullPath)')"
+                      Lines="@(_WasiReadyToRunPInvokeModule);@(DirectPInvokeList->'%(FullPath)');@(_WasiExcludedImport->'excluded %(Identity)')"
                       Overwrite="true"
                       WriteOnlyWhenDifferent="true" />
     <ItemGroup>
@@ -80,9 +80,18 @@
     <WazigPath Condition="'$(WazigPath)' == ''">wazig</WazigPath>
   </PropertyGroup>
 
-  <!-- WIT worlds for framework libraries that import WASI interfaces directly. Unused imports are dropped from the component. -->
-  <ItemGroup>
+  <!-- WIT worlds for framework libraries that import WASI interfaces directly. Unused imports are dropped from the component.
+       The libraries have P/Invokes for both WASI 0.2 and 0.3 and choose at run time, so exclude those of the other version. -->
+  <ItemGroup Condition="'$(UseWazig)' != 'true'">
     <NetCoreAppComponentType Include="WasiHttpWorld_component_type" />
+    <_WasiExcludedImport Include="$root![subtask-cancel];$root![subtask-drop]" />
+    <_WasiExcludedImport Include="wasi:http/client@0.3.0;wasi:http/types@0.3.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseWazig)' == 'true'">
+    <NetCoreAppComponentType Include="WasiHttpClientWorld_component_type" />
+    <_WasiExcludedImport Include="wasi:clocks/monotonic-clock@0.2.8" />
+    <_WasiExcludedImport Include="wasi:http/outgoing-handler@0.2.8;wasi:http/types@0.2.8" />
+    <_WasiExcludedImport Include="wasi:io/error@0.2.8;wasi:io/poll@0.2.8;wasi:io/streams@0.2.8" />
   </ItemGroup>
 
   <PropertyGroup Condition="'$(PublishReadyToRun)' == 'true'">
@@ -300,6 +309,7 @@
       <_Crossgen2GeneratorArg Include="--generate-portable-callhelpers:$(_WasiRelinkObjDir)" />
       <_Crossgen2GeneratorArg Include="@(_WasiPInvokeModules->'--directpinvoke:%(Identity)')" />
       <_Crossgen2GeneratorArg Include="@(DirectPInvokeList->'--directpinvokelist:%(FullPath)')" />
+      <_Crossgen2GeneratorArg Include="@(_WasiExcludedImport->'--exclude-wasm-import:%(Identity)')" />
       <_Crossgen2GeneratorArg Include="@(_WasiManagedAssemblies->'%(FullPath)')" />
     </ItemGroup>
 
