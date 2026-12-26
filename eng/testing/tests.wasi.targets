@@ -71,6 +71,7 @@
          and point the host at the bundled framework via CORE_ROOT=/managed. Validated
          locally: host+runtime live in managed/ and init succeeds under wasmtime. -->
     <_XHarnessArgs>$(_XHarnessArgs) --engine-arg=-W --engine-arg=exceptions=y</_XHarnessArgs>
+    <_XHarnessArgs Condition="'$(UseWazig)' == 'true'">$(_XHarnessArgs) --engine-arg=-W --engine-arg=component-model-async-stackful=y --engine-arg=-S --engine-arg=p3</_XHarnessArgs>
     <_XHarnessArgs>$(_XHarnessArgs) --engine-arg=--env --engine-arg=CORE_ROOT=/managed</_XHarnessArgs>
     <_XHarnessArgs Condition="'$(WasmXHarnessArgsCli)' != ''"      >$(_XHarnessArgs) $(WasmXHarnessArgsCli)</_XHarnessArgs>
 

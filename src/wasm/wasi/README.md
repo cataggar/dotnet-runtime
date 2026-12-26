@@ -48,6 +48,24 @@ and, for ReadyToRun, the image buffer before linking those objects into the host
 ReadyToRun compilation is enabled with `/p:PublishReadyToRun=true`. CoreCLR-WASI requires a
 composite WebAssembly ReadyToRun image and does not support `WasmSingleFileBundle`.
 
+### WASI 0.3 with wazig
+
+By default, the host is a WASI 0.2 component. With `/p:UseWazig=true`, the last link step uses
+[wazig](https://github.com/wazig-dev/wazig) instead of the WASI SDK, and the host becomes a WASI 0.3
+component. The runtime pack is the same in both cases. This is experimental:
+
+- It needs a wazig version newer than v1.0.0-beta.2. Set `WazigPath` if `wazig` is not on the `PATH`.
+- The WASI SDK is still needed to compile the per-application sources and for its C++ libraries.
+- Files, clocks and sockets use WASI 0.3. `HttpClient` and timers still import the WASI 0.2 interfaces
+  `wasi:http`, `wasi:io` and `wasi:clocks`, so the engine has to support both versions.
+- While a socket operation and a timer or HTTP request are pending together, the event loop checks them in
+  turn, at most 16 ms apart, because one call cannot wait for both.
+
+Run the component with the WASI 0.3 support of Wasmtime turned on:
+
+```
+wasmtime run -W exceptions=y,component-model-async-stackful=y -S p3,http --dir . corerun <app>.dll
+```
 For more detailed WASI build and configuration guidance, see the [WASI build documentation](../../../docs/workflow/building/libraries/webassembly-instructions.md).
 
 ## How it works
