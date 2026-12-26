@@ -40,6 +40,11 @@ linked without the table skips the lookup and retains its existing P/Invoke reso
 The host must supply each imported module/name when instantiating the runtime's WASM module;
 the table does not load other modules or register JavaScript imports.
 
+`--exclude-wasm-import <module[!name]>` leaves an import out of the table. WASI needs this because the
+framework has P/Invokes for both WASI 0.2 and 0.3, and a component should only import the version that
+its C library uses. The framework checks for that before it calls them. The ReadyToRun compiler needs
+the same option, or methods with such a call fail when they are entered.
+
 The object is a fixed generator output, so deleting it causes an incremental relink to
 regenerate it. When no supported imports exist, the object defines no import table.
 

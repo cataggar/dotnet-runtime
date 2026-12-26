@@ -26,6 +26,12 @@ namespace ILCompiler.PortableCallHelpers
         /// </summary>
         public IReadOnlyList<string> PInvokeModules { get; init; } = [];
         public IReadOnlyList<string> PInvokeModuleLists { get; init; } = [];
+        /// <summary>
+        /// The imports to leave out, see <see cref="WasmImportSet"/>. An assembly can have P/Invokes for several versions
+        /// of an interface and choose one at run time. A module that imported all of them would need a host that has
+        /// them all.
+        /// </summary>
+        public IReadOnlyList<string> ExcludedWasmImports { get; init; } = [];
         public string TargetOS { get; init; }
     }
 
@@ -42,7 +48,7 @@ namespace ILCompiler.PortableCallHelpers
     ///
     /// Usage:
     ///   crossgen2 --generate-portable-callhelpers &lt;dir&gt; --targetos &lt;browser|wasi&gt; --targetarch wasm \
-    ///             --directpinvoke &lt;module[!entrypoint]&gt;... &lt;assembly&gt;...
+    ///             --directpinvoke &lt;module[!entrypoint]&gt;... --exclude-wasm-import &lt;module[!name]&gt;... &lt;assembly&gt;...
     /// </remarks>
     public static class PortableCallHelpersGenerator
     {
@@ -123,6 +129,9 @@ namespace ILCompiler.PortableCallHelpers
                         $"'{simpleName}' declares P/Invokes without [assembly: DisableRuntimeMarshalling]; the generated helpers assume its signatures cross to native unmarshalled.");
                 }
             }
+
+            var excludedWasmImports = new WasmImportSet(options.ExcludedWasmImports);
+            pinvokes.RemoveAll(pinvoke => pinvoke.WasmLinkage && excludedWasmImports.Contains(pinvoke.Module, pinvoke.EntryPoint));
 
             var generator = new PInvokeTableGenerator(log);
 

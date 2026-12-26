@@ -34,6 +34,7 @@ namespace ILCompiler
         public bool CompileAllPossibleCrossModuleCode;
         public InstructionSetSupport InstructionSetSupport;
         public DirectPInvokeSet DirectPInvokes;
+        public WasmImportSet ExcludedWasmImports;
     }
 
     public abstract class ReadyToRunCompilationModuleGroupBase : CompilationModuleGroup
@@ -70,6 +71,7 @@ namespace ILCompiler
         private bool CompileAllPossibleCrossModuleCode;
         private InstructionSetSupport _instructionSetSupport;
         private readonly DirectPInvokeSet _directPInvokes;
+        private readonly WasmImportSet _excludedWasmImports;
         private readonly ConcurrentDictionary<EcmaModule, HashSet<string>> _wasmIncompatibleDirectEntryPoints = new();
 
         public ReadyToRunCompilationModuleGroupBase(ReadyToRunCompilationModuleGroupConfig config)
@@ -92,6 +94,7 @@ namespace ILCompiler
 
             _compileGenericDependenciesFromVersionBubbleModuleSet = config.CompileGenericDependenciesFromVersionBubbleModuleSet;
             _directPInvokes = config.DirectPInvokes ?? new DirectPInvokeSet(config.Context.Target, [], []);
+            _excludedWasmImports = config.ExcludedWasmImports ?? new WasmImportSet([]);
 
             _tokenResolver = new ModuleTokenResolver(this, config.Context);
 
@@ -113,7 +116,9 @@ namespace ILCompiler
 
             if (method.HasCustomAttribute("System.Runtime.InteropServices", "WasmImportLinkageAttribute"))
             {
-                return true;
+                // The host doesn't have the excluded imports. A direct call's fixup would fail the whole calling method,
+                // even if it checks whether it can make the call.
+                return !_excludedWasmImports.Contains(method.GetPInvokeMethodMetadata().Module, GetEntryPointName(method));
             }
 
             if (method.GetPInvokeMethodMetadata().Module == "QCall")
