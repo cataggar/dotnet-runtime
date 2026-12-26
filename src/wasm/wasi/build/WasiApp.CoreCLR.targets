@@ -73,21 +73,21 @@
     <!-- CoreCLR links the wasihost corehost (libWasiHost.a) per-app through its own targets below. -->
     <WasmBuildNative>false</WasmBuildNative>
     <WasmSingleFileBundle Condition="'$(WasmSingleFileBundle)' == ''">false</WasmSingleFileBundle>
-    <!-- Experimental: link the host with wazig (https://github.com/wazig-dev/wazig) instead of the
-         wasi-sdk, which makes it a WASI 0.3 component. The wasi-sdk is still needed to compile the
-         per-app sources and for its C++ libraries, which match the runtime pack. -->
-    <UseWazig Condition="'$(UseWazig)' == ''">false</UseWazig>
-    <WazigPath Condition="'$(WazigPath)' == ''">wazig</WazigPath>
+    <!-- The version of WASI that the host is a component for: 0.2, or 0.3, which is experimental. -->
+    <WasiVersion Condition="'$(WasiVersion)' == ''">0.2</WasiVersion>
+    <!-- WasiLinkerPath: a compiler driver that accepts the options of clang++, for the last link step. The default is the
+         clang++ of the wasi-sdk. Its linker can't make a WASI 0.3 component of the runtime pack, which is compiled for
+         WASI 0.2. The wasi-sdk is still needed to compile the per-app sources and for its C++ libraries. -->
   </PropertyGroup>
 
   <!-- WIT worlds for framework libraries that import WASI interfaces directly. Unused imports are dropped from the component.
        The libraries have P/Invokes for both WASI 0.2 and 0.3 and choose at run time, so exclude those of the other version. -->
-  <ItemGroup Condition="'$(UseWazig)' != 'true'">
+  <ItemGroup Condition="'$(WasiVersion)' == '0.2'">
     <NetCoreAppComponentType Include="WasiHttpWorld_component_type" />
     <_WasiExcludedImport Include="$root![subtask-cancel];$root![subtask-drop]" />
     <_WasiExcludedImport Include="wasi:http/client@0.3.0;wasi:http/types@0.3.0" />
   </ItemGroup>
-  <ItemGroup Condition="'$(UseWazig)' == 'true'">
+  <ItemGroup Condition="'$(WasiVersion)' == '0.3'">
     <NetCoreAppComponentType Include="WasiHttpClientWorld_component_type" />
     <_WasiExcludedImport Include="wasi:clocks/monotonic-clock@0.2.8" />
     <_WasiExcludedImport Include="wasi:http/outgoing-handler@0.2.8;wasi:http/types@0.2.8" />
@@ -233,6 +233,10 @@
 
     <Error Condition="'$(_IsToolchainMissing)' == 'true'"
            Text="$(_ToolchainMissingErrorMessage) The wasi-sdk is required to link the CoreCLR-WASI host." />
+    <Error Condition="'$(WasiVersion)' != '0.2' and '$(WasiVersion)' != '0.3'"
+           Text="WasiVersion is '$(WasiVersion)', but only 0.2 and 0.3 are supported." />
+    <Error Condition="'$(WasiVersion)' == '0.3' and '$(WasiLinkerPath)' == ''"
+           Text="WasiVersion 0.3 requires %24(WasiLinkerPath), because the linker of the wasi-sdk can't link the runtime pack into a WASI 0.3 component. See src/wasm/wasi/README.md in dotnet/runtime." />
 
     <PropertyGroup>
       <_WasiRelinkObjDir Condition="'$(_WasiRelinkObjDir)' == ''">$([MSBuild]::NormalizeDirectory('$(_WasmIntermediateOutputPath)', 'corerun-relink'))</_WasiRelinkObjDir>
@@ -241,6 +245,7 @@
       <_WasiClang Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(_WasiClang).exe</_WasiClang>
       <_WasiClangxx>$(WASI_SDK_PATH)bin/clang++</_WasiClangxx>
       <_WasiClangxx Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(_WasiClangxx).exe</_WasiClangxx>
+      <WasiLinkerPath Condition="'$(WasiLinkerPath)' == ''">$(_WasiClangxx)</WasiLinkerPath>
       <_WasiComponentLd>$(WasiSdkBinPath)wasm-component-ld</_WasiComponentLd>
       <_WasiComponentLd Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(_WasiComponentLd).exe</_WasiComponentLd>
       <_WasiSysroot>$(WASI_SDK_PATH)share/wasi-sysroot</_WasiSysroot>
@@ -450,8 +455,8 @@
     </PropertyGroup>
 
     <ItemGroup>
-      <_WasiRelinkLinkFlags Condition="'$(UseWazig)' != 'true'" Include="--target=wasm32-unknown-wasip2" />
-      <_WasiRelinkLinkFlags Condition="'$(UseWazig)' == 'true'" Include="-target wasm32-wasip3 -mcpu=generic+exception_handling" />
+      <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.2'" Include="--target=wasm32-unknown-wasip2" />
+      <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.3'" Include="--target=wasm32-wasip3" />
       <_WasiRelinkLinkFlags Include="$(_WasiRelinkOptFlag)" />
       <_WasiRelinkLinkFlags Include="-DNDEBUG" Condition="'$(Configuration)' != 'Debug'" />
       <_WasiRelinkLinkFlags Include="-Wl,--gc-sections" />
@@ -470,12 +475,12 @@
       <_WasiRelinkLinkFlags Include="-wasm-use-legacy-eh=false" />
       <_WasiRelinkLinkFlags Include="-Wno-unused-command-line-argument" />
       <_WasiRelinkLinkFlags Include="-Wl,--error-limit=0" />
-      <_WasiRelinkLinkFlags Condition="'$(UseWazig)' != 'true'" Include="-lc -lc++ -lc++abi -lunwind -ldl" />
-      <_WasiRelinkLinkFlags Condition="'$(UseWazig)' == 'true'" Include="-lc -ldl" />
-      <!-- wasm-merge, which composes the ReadyToRun image, cannot parse the DWARF 5 of wazig's libc. -->
-      <_WasiRelinkLinkFlags Condition="'$(UseWazig)' == 'true' and '$(_WasiRelinkEnableCompositeR2RImports)' == 'true'" Include="-Wl,--strip-debug" />
+      <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.2'" Include="-lc -lc++ -lc++abi -lunwind -ldl" />
+      <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.3'" Include="-lc -ldl" />
+      <!-- wasm-merge, which composes the ReadyToRun image, cannot parse the DWARF 5 of a libc that is compiled when linking. -->
+      <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.3' and '$(_WasiRelinkEnableCompositeR2RImports)' == 'true'" Include="-Wl,--strip-debug" />
       <_WasiRelinkLinkFlags Include="-lwasi-emulated-process-clocks -lwasi-emulated-signal -lwasi-emulated-mman -lwasi-emulated-getpid" />
-      <_WasiRelinkLinkFlags Condition="'$(UseWazig)' != 'true'" Include="-fuse-ld=&quot;$(_WasiComponentLd.Replace('\','/'))&quot;" />
+      <_WasiRelinkLinkFlags Condition="'$(WasiLinkerPath)' == '$(_WasiClangxx)'" Include="-fuse-ld=&quot;$(_WasiComponentLd.Replace('\','/'))&quot;" />
       <_WasiRelinkLinkFlags Include="-Wl,-z,stack-size=8388608" />
       <_WasiRelinkLinkFlags Include="-Wl,--initial-memory=134217728" />
       <_WasiRelinkLinkFlags Include="-Wl,--max-memory=4294967296" />
@@ -486,21 +491,17 @@
       <_WasiRelinkLinkFlags Include="&quot;$(_WasiRelinkHostArchive)&quot;" />
       <_WasiRelinkLinkFlags Include="-Wl,--no-whole-archive" />
       <_WasiRelinkLinkFlags Include="@(_WasiHostLibsPre->'&quot;%(Identity)&quot;');@(_WasiRelinkObject->'&quot;%(Identity)&quot;');@(_WasiHostLibsAfterObjects->'&quot;%(Identity)&quot;')" />
-      <_WasiRelinkLinkFlags Condition="'$(UseWazig)' != 'true'" Include="-lstdc++" />
-      <_WasiRelinkCxxLibrary Condition="'$(UseWazig)' == 'true'" Include="libc++.a;libc++abi.a;libunwind.a" />
+      <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.2'" Include="-lstdc++" />
+      <!-- The C++ ABI has to match the runtime pack, so use the same libraries as for WASI 0.2. -->
+      <_WasiRelinkCxxLibrary Condition="'$(WasiVersion)' == '0.3'" Include="libc++.a;libc++abi.a;libunwind.a" />
       <_WasiRelinkLinkFlags Include="@(_WasiRelinkCxxLibrary->'&quot;$(_WasiSysroot)/lib/wasm32-wasip2/eh/%(Identity)&quot;')" />
       <_WasiRelinkLinkFlags Include="@(_WasiHostLibsPost->'&quot;%(Identity)&quot;')" />
       <_WasiRelinkLinkFlags Include="-o &quot;$(_WasiRelinkOutput.Replace('\','/'))&quot;" />
     </ItemGroup>
     <WriteLinesToFile Lines="@(_WasiRelinkLinkFlags->Replace('\','/'))" File="$(_WasiRelinkLinkRsp)" Overwrite="true" WriteOnlyWhenDifferent="true" />
 
-    <PropertyGroup>
-      <_WasiRelinkLinker>&quot;$(_WasiClangxx)&quot;</_WasiRelinkLinker>
-      <_WasiRelinkLinker Condition="'$(UseWazig)' == 'true'">&quot;$(WazigPath)&quot; cc</_WasiRelinkLinker>
-    </PropertyGroup>
-
     <Message Text="Linking CoreCLR-WASI host $(_WasiRelinkOutput) ..." Importance="High" />
-    <Exec Command="$(_WasiRelinkLinker) &quot;@$(_WasiRelinkLinkRsp)&quot;"
+    <Exec Command="&quot;$(WasiLinkerPath)&quot; &quot;@$(_WasiRelinkLinkRsp)&quot;"
           WorkingDirectory="$(_WasiRelinkObjDir)" />
 
     <ItemGroup>
@@ -557,7 +558,7 @@
     <PropertyGroup>
       <WasmRunWasmtimeScriptPath Condition="'$(WasmRunWasmtimeScriptPath)' == ''">$(WasmAppDir)run-wasmtime.sh</WasmRunWasmtimeScriptPath>
       <_WasmtimeFlags>-W exceptions=y -S http</_WasmtimeFlags>
-      <_WasmtimeFlags Condition="'$(UseWazig)' == 'true'">-W exceptions=y,component-model-async-stackful=y -S p3,http</_WasmtimeFlags>
+      <_WasmtimeFlags Condition="'$(WasiVersion)' == '0.3'">-W exceptions=y,component-model-async-stackful=y -S p3,http</_WasmtimeFlags>
       <_ScriptContent Condition="'$(WasmSingleFileBundle)' == 'true'">wasmtime run $([System.IO.Path]::GetFileNameWithoutExtension($(WasmMainAssemblyFileName))).wasm $*</_ScriptContent>
       <_ScriptContent Condition="'$(WasmSingleFileBundle)' != 'true'">cd managed &amp;&amp; wasmtime run $(_WasmtimeFlags) --dir . corerun $(WasmMainAssemblyFileName) $*</_ScriptContent>
     </PropertyGroup>
