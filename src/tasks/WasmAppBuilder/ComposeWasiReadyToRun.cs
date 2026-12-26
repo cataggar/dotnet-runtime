@@ -194,7 +194,8 @@ public sealed class ComposeWasiReadyToRun : Task
     {
         CompositePath = Path.GetFullPath(CompositePath);
         ComponentPath = Path.GetFullPath(ComponentPath!);
-        OutputDirectory = Path.GetFullPath(OutputDirectory!);
+        // A trailing backslash would escape the closing quote of the argument on Windows.
+        OutputDirectory = Path.GetFullPath(OutputDirectory!).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         OutputPath = Path.GetFullPath(OutputPath!);
         WasmToolsPath = Path.GetFullPath(WasmToolsPath!);
         WasmMergePath = Path.GetFullPath(WasmMergePath!);
