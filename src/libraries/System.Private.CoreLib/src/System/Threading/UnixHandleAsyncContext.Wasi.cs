@@ -246,13 +246,22 @@ namespace System.Threading
                 Debug.Assert(handle != null);
                 IntPtr socketHandle = handle.DangerousGetHandle();
                 unsafe { error = Interop.Sys.GetWasiSocketDescriptor(socketHandle, &entryPtr, &socketType); }
-                if (error != Interop.Error.SUCCESS)
+                if (error != Interop.Error.SUCCESS && error != Interop.Error.ENOTSUP)
                 {
                     return false; // Registration failed.
                 }
 
                 _unregisterPollHook = new CancellationTokenSource();
-                Thread.RegisterWasiPollHook(this, BeforePollHook, HandlePollEvent, _unregisterPollHook.Token);
+                if (error == Interop.Error.SUCCESS)
+                {
+                    Thread.RegisterWasiPollHook(this, BeforePollHook, HandlePollEvent, _unregisterPollHook.Token);
+                }
+                else
+                {
+                    // The C library doesn't expose the pollables of its sockets.
+                    error = Interop.Error.SUCCESS;
+                    WasiEventLoop.RegisterDescriptorHook(this, GetDescriptorEvents, HandleDescriptorEvents, _unregisterPollHook.Token);
+                }
 
                 IsRegistered = true;
                 return true; // Successfully registered.
@@ -409,14 +418,61 @@ namespace System.Threading
             return pollableHandles;
         }
 
+        // Only wait for directions that have a pending operation, for the same reason as in BeforePollHook.
+        private static PollEvent GetDescriptorEvents(object? state)
+        {
+            var asyncContext = (UnixHandleAsyncContext)state!;
+            // The handle may have been collected (weakly referenced context, no pending operations).
+            if (asyncContext.Handle is not SafeHandle handle || handle.IsClosed)
+            {
+                return default;
+            }
+
+            PollEvents events = PollEvents.POLLNONE;
+            if (asyncContext._readQueue.IsWaiting)
+            {
+                events |= PollEvents.POLLIN;
+            }
+            if (asyncContext._writeQueue.IsWaiting)
+            {
+                events |= PollEvents.POLLOUT;
+            }
+
+            return new PollEvent { FileDescriptor = handle.DangerousGetHandle().ToInt32(), Events = events };
+        }
+
+        private static void HandleDescriptorEvents(object? state, PollEvents triggered)
+        {
+            var asyncContext = (UnixHandleAsyncContext)state!;
+            Sys.HandleEvents events = Sys.HandleEvents.None;
+            if ((triggered & PollEvents.POLLIN) != 0)
+            {
+                events |= Sys.HandleEvents.Read;
+            }
+            if ((triggered & PollEvents.POLLOUT) != 0)
+            {
+                events |= Sys.HandleEvents.Write;
+            }
+            if ((triggered & (PollEvents.POLLERR | PollEvents.POLLHUP | PollEvents.POLLNVAL)) != 0)
+            {
+                events |= Sys.HandleEvents.Error;
+            }
+
+            asyncContext.HandleEvents(events);
+        }
+
         private static void HandlePollEvent(object? state)
         {
-            UnixHandleAsyncContext asyncContext = (UnixHandleAsyncContext)state!;
+            ((UnixHandleAsyncContext)state!).HandleEvents(Sys.HandleEvents.Write | Sys.HandleEvents.Read);
+        }
+
+        private void HandleEvents(Sys.HandleEvents events)
+        {
             try
             {
                 using (ExecutionContext.SuppressFlow())
                 {
-                    asyncContext.HandleEventsInline(Sys.HandleEvents.Write | Sys.HandleEvents.Read);
+                    HandleEventsInline(events);
                 }
             }
             catch (Exception e)

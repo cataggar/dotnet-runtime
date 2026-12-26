@@ -3102,8 +3102,10 @@ typedef struct
     unsigned* data;
     void* vtable;
 } WasiDescriptorTableEntry;
-int descriptor_table_get(int fd, WasiDescriptorTableEntry* entry);
-void __wasilibc_descriptor_deallocate(WasiDescriptorTableEntry entry);
+// These and the subscribe imports below are weak because other C libraries do not have them, such as
+// the one that wazig links for WASI 0.3. The managed event loop then waits for sockets with poll().
+__attribute__((weak)) int descriptor_table_get(int fd, WasiDescriptorTableEntry* entry);
+__attribute__((weak)) void __wasilibc_descriptor_deallocate(WasiDescriptorTableEntry entry);
 
 // this method is invading private implementation details of wasi-libc
 // we could get rid of it when https://github.com/WebAssembly/wasi-libc/issues/542 is resolved
@@ -3112,11 +3114,17 @@ void __wasilibc_descriptor_deallocate(WasiDescriptorTableEntry entry);
 // Returns the descriptor-specific `data` pointer in *entry and the kind of socket in
 // *socketType (1 = TCP/stream, 2 = UDP/datagram, 0 = unknown). The vtable that identifies
 // the socket kind is a private static symbol in wasi-libc, so we discriminate via SO_TYPE.
+// Returns Error_ENOTSUP when the C library is not wasi-libc for WASIp2.
 int32_t SystemNative_GetWasiSocketDescriptor(intptr_t socket, void** entry, int32_t* socketType)
 {
     if (entry == NULL || socketType == NULL)
     {
         return Error_EFAULT;
+    }
+
+    if (descriptor_table_get == NULL || __wasilibc_descriptor_deallocate == NULL)
+    {
+        return Error_ENOTSUP;
     }
 
     int fd = ToFileDescriptor(socket);
@@ -3171,12 +3179,12 @@ int32_t SystemNative_GetWasiSocketDescriptor(intptr_t socket, void** entry, int3
 // int32_t handle, passed and returned directly. We mirror that with WasiPollHandle_t so we can
 // call the (private) wasi-libc subscribe imports without pulling in the generated headers.
 typedef struct { int32_t __handle; } WasiPollHandle_t;
-extern WasiPollHandle_t streams_method_input_stream_subscribe(WasiPollHandle_t self);
-extern WasiPollHandle_t streams_method_output_stream_subscribe(WasiPollHandle_t self);
-extern WasiPollHandle_t tcp_method_tcp_socket_subscribe(WasiPollHandle_t self);
-extern WasiPollHandle_t udp_method_udp_socket_subscribe(WasiPollHandle_t self);
-extern WasiPollHandle_t udp_method_incoming_datagram_stream_subscribe(WasiPollHandle_t self);
-extern WasiPollHandle_t udp_method_outgoing_datagram_stream_subscribe(WasiPollHandle_t self);
+__attribute__((weak)) extern WasiPollHandle_t streams_method_input_stream_subscribe(WasiPollHandle_t self);
+__attribute__((weak)) extern WasiPollHandle_t streams_method_output_stream_subscribe(WasiPollHandle_t self);
+__attribute__((weak)) extern WasiPollHandle_t tcp_method_tcp_socket_subscribe(WasiPollHandle_t self);
+__attribute__((weak)) extern WasiPollHandle_t udp_method_udp_socket_subscribe(WasiPollHandle_t self);
+__attribute__((weak)) extern WasiPollHandle_t udp_method_incoming_datagram_stream_subscribe(WasiPollHandle_t self);
+__attribute__((weak)) extern WasiPollHandle_t udp_method_outgoing_datagram_stream_subscribe(WasiPollHandle_t self);
 
 // kind: 0 = input-stream, 1 = output-stream, 2 = tcp-socket, 3 = udp-socket,
 //       4 = incoming-datagram-stream, 5 = outgoing-datagram-stream
