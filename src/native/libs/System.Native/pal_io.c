@@ -1353,19 +1353,19 @@ int32_t SystemNative_Poll(PollEvent* pollEvents, uint32_t eventCount, int32_t mi
 }
 
 #if defined(TARGET_WASI)
-// The C library that wazig links for WASI 0.3 extends poll() with this. Other C libraries do not have it.
-struct __wazig_waitable
+// A WASI 0.3 C library may extend poll() with this. Other C libraries do not have it.
+struct __wasip3_waitable
 {
     int32_t waitable;
     int32_t event;
     uint32_t payload;
 };
-__attribute__((weak)) int __wazig_poll_waitables(struct pollfd* fds, nfds_t nfds, int timeout, struct __wazig_waitable* waitables, size_t waitables_len);
+__attribute__((weak)) int __wasip3_poll_waitables(struct pollfd* fds, nfds_t nfds, int timeout, struct __wasip3_waitable* waitables, size_t waitables_len);
 
-c_static_assert(sizeof(WasiWaitable) == sizeof(struct __wazig_waitable));
-c_static_assert(offsetof(WasiWaitable, Handle) == offsetof(struct __wazig_waitable, waitable));
-c_static_assert(offsetof(WasiWaitable, Event) == offsetof(struct __wazig_waitable, event));
-c_static_assert(offsetof(WasiWaitable, Payload) == offsetof(struct __wazig_waitable, payload));
+c_static_assert(sizeof(WasiWaitable) == sizeof(struct __wasip3_waitable));
+c_static_assert(offsetof(WasiWaitable, Handle) == offsetof(struct __wasip3_waitable, waitable));
+c_static_assert(offsetof(WasiWaitable, Event) == offsetof(struct __wasip3_waitable, event));
+c_static_assert(offsetof(WasiWaitable, Payload) == offsetof(struct __wasip3_waitable, payload));
 
 int32_t SystemNative_WasiPollWaitables(PollEvent* pollEvents, uint32_t eventCount, WasiWaitable* waitables, uint32_t waitableCount, int32_t milliseconds, uint32_t* triggered)
 {
@@ -1381,7 +1381,7 @@ int32_t SystemNative_WasiPollWaitables(PollEvent* pollEvents, uint32_t eventCoun
         return Error_EINVAL;
     }
 
-    if (__wazig_poll_waitables == NULL)
+    if (__wasip3_poll_waitables == NULL)
     {
         return Error_ENOTSUP;
     }
@@ -1405,7 +1405,7 @@ int32_t SystemNative_WasiPollWaitables(PollEvent* pollEvents, uint32_t eventCoun
     }
 
     int rv;
-    while ((rv = __wazig_poll_waitables(pollfds, (nfds_t)eventCount, milliseconds, (struct __wazig_waitable*)waitables, waitableCount)) < 0 && errno == EINTR);
+    while ((rv = __wasip3_poll_waitables(pollfds, (nfds_t)eventCount, milliseconds, (struct __wasip3_waitable*)waitables, waitableCount)) < 0 && errno == EINTR);
 
     int32_t error = Error_SUCCESS;
     if (rv < 0)
