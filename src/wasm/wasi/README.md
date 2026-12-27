@@ -56,30 +56,29 @@ same runtime pack. This is experimental:
 - It needs another linker, because the one of the WASI SDK rejects the objects of the runtime pack, which are
   compiled for WASI 0.2. Set `WasiLinkerPath` to a compiler driver that accepts the options of `clang++`. The
   driver also provides the C library, which has to be binary compatible with wasi-libc for WASI 0.2.
-- The WASI SDK is still needed to compile the per-application sources and for its C++ libraries.
+- The per-application sources are still compiled with the `clang++` of `WASI_SDK_PATH`, and linked with its C++
+  libraries.
 - The runtime and the framework only import WASI 0.3 interfaces. Application code can't wait for WASI 0.2
   pollables, such as those of generated bindings for WASI 0.2 interfaces.
 - `HttpResponseMessage.TrailingHeaders` is not set, as with WASI 0.2.
 
-[wazig](https://github.com/wazig-dev/wazig) works, in a version newer than v1.0.0-beta.2. Its driver is a
-subcommand, so put it in a script and set `WasiLinkerPath` to that. On Windows, `wasi-linker.cmd`:
+[wazig](https://github.com/wazig-dev/wazig) works, in a version newer than v1.0.0-beta.2. It can write a directory
+with the layout of the WASI SDK, which contains the linker driver:
 
 ```
-@wazig cc -mcpu=generic+exception_handling %*
+wazig wasi-sdk <directory>
 ```
 
-On other systems, `wasi-linker.sh`:
-
-```
-#!/bin/sh
-exec wazig cc -mcpu=generic+exception_handling "$@"
-```
+Set `WasiLinkerPath` to `<directory>/bin/wazig-linker`, or `wazig-linker.exe` on Windows. `WASI_SDK_PATH` can be the
+WASI SDK or `<directory>/`, with the slash at the end. Don't use the directory for WASI 0.2, because the C library of
+wazig has no sockets there, and the host doesn't link.
 
 Run the component with the WASI 0.3 support of Wasmtime turned on:
 
 ```
-wasmtime run -W exceptions=y,component-model-async-stackful=y -S p3,http --dir . corerun <app>.dll
+wasmtime run -W exceptions=y -S p3,http --dir . corerun <app>.dll
 ```
+
 For more detailed WASI build and configuration guidance, see the [WASI build documentation](../../../docs/workflow/building/libraries/webassembly-instructions.md).
 
 ## How it works

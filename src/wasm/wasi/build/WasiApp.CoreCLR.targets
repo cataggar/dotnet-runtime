@@ -77,7 +77,8 @@
     <WasiVersion Condition="'$(WasiVersion)' == ''">0.2</WasiVersion>
     <!-- WasiLinkerPath: a compiler driver that accepts the options of clang++, for the last link step. The default is the
          clang++ of the wasi-sdk. Its linker can't make a WASI 0.3 component of the runtime pack, which is compiled for
-         WASI 0.2. The wasi-sdk is still needed to compile the per-app sources and for its C++ libraries. -->
+         WASI 0.2. The per-app sources are still compiled with the clang++ of WASI_SDK_PATH, and linked with its C++
+         libraries. -->
   </PropertyGroup>
 
   <!-- WIT worlds for framework libraries that import WASI interfaces directly. Unused imports are dropped from the component.
@@ -558,7 +559,7 @@
     <PropertyGroup>
       <WasmRunWasmtimeScriptPath Condition="'$(WasmRunWasmtimeScriptPath)' == ''">$(WasmAppDir)run-wasmtime.sh</WasmRunWasmtimeScriptPath>
       <_WasmtimeFlags>-W exceptions=y -S http</_WasmtimeFlags>
-      <_WasmtimeFlags Condition="'$(WasiVersion)' == '0.3'">-W exceptions=y,component-model-async-stackful=y -S p3,http</_WasmtimeFlags>
+      <_WasmtimeFlags Condition="'$(WasiVersion)' == '0.3'">-W exceptions=y -S p3,http</_WasmtimeFlags>
       <_ScriptContent Condition="'$(WasmSingleFileBundle)' == 'true'">wasmtime run $([System.IO.Path]::GetFileNameWithoutExtension($(WasmMainAssemblyFileName))).wasm $*</_ScriptContent>
       <_ScriptContent Condition="'$(WasmSingleFileBundle)' != 'true'">cd managed &amp;&amp; wasmtime run $(_WasmtimeFlags) --dir . corerun $(WasmMainAssemblyFileName) $*</_ScriptContent>
     </PropertyGroup>
