@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- build.sh copies this directory to src/samples/wasm/wasi/visual of the .NET runtime, and publishes it there. -->
+  <PropertyGroup>
+    <TargetFramework>$(NetCoreAppCurrent)</TargetFramework>
+    <AssemblyName>Visual</AssemblyName>
+    <RootNamespace>Visual</RootNamespace>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+
+    <!-- Compile the C# to WebAssembly, and leave out what it does not use. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>full</TrimMode>
+    <StackTraceSupport>false</StackTraceSupport>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantTimezone>true</InvariantTimezone>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredCompilation>false</TieredCompilation>
+
+    <WasiVersion>0.3</WasiVersion>
+    <WasiLinkerPath>$(WASI_SDK_PATH)bin/wazig-linker</WasiLinkerPath>
+  </PropertyGroup>
+
+  <!-- The trimmer of this .NET. Without it, PublishTrimmed does nothing for the samples. -->
+  <PropertyGroup>
+    <ToolsILLinkDir>$(ArtifactsBinDir)ILLink.Tasks/$(Configuration)/</ToolsILLinkDir>
+  </PropertyGroup>
+  <Import Project="$(RepositoryEngineeringDir)liveILLink.targets" />
+
+  <ItemGroup>
+    <!-- Only host.cpp calls it. -->
+    <TrimmerRootAssembly Include="Visual" />
+  </ItemGroup>
+
+  <!--
+    Instead of the host of .NET, which is a program that reads files, link host.cpp, which starts .NET with the
+    assemblies that are in the component.
+  -->
+  <Target Name="AddHost"
+          BeforeTargets="_WasiCoreCLRCompileRelinkSources"
+          DependsOnTargets="_WasiCoreCLRInspectReadyToRunComposite;_WasiCoreCLRInitializeRelink">
+    <PropertyGroup>
+      <EmbeddedDir>$(_WasiRelinkObjDir)embedded/</EmbeddedDir>
+      <!-- The targets need an archive here. This one is linked anyway. -->
+      <_WasiRelinkHostArchive>$(MicrosoftNetCoreAppRuntimePackRidNativeDir)libnativeresourcestring.a</_WasiRelinkHostArchive>
+    </PropertyGroup>
+    <ItemGroup>
+      <CompiledAssembly Include="@(_ReadyToRunCompositeBuildInput->'$(_WasiR2ROutputDir)%(FileName).wasm')" />
+      <CompiledAssembly Include="@(_ReadyToRunCompositeUnrootedBuildInput->'$(_WasiR2ROutputDir)%(FileName).wasm')" />
+      <HostFlag Include="-std=gnu++17;-D_WASI_EMULATED_MMAN;-I&quot;$(EmbeddedDir)&quot;" />
+      <HostFlag Include="-I&quot;$(RepoRoot)src/native/corehost&quot;;-I&quot;$(RepoRoot)src/coreclr/hosts/corerun&quot;" />
+      <_WasiRelinkNativeSource Include="$(MSBuildThisFileDirectory)host.cpp" CompileFlags="@(HostFlag, ' ')" />
+      <_WasiRelinkExtraLinkFlag Include="-mexec-model=reactor" />
+      <_WasiRelinkExtraLinkFlag Include="-Wl,--initial-memory=33554432" />
+      <_WasiRelinkExtraLinkFlag Include="-Wl,--component-type,&quot;$(MSBuildThisFileDirectory)visual.wit&quot;" />
+    </ItemGroup>
+    <MakeDir Directories="$(EmbeddedDir)" />
+    <Exec Command="wazig run &quot;$(MSBuildThisFileDirectory)embed.zig&quot; -- &quot;$(EmbeddedDir)&quot; @(CompiledAssembly->'&quot;%(Identity)&quot;', ' ')" />
+  </Target>
+</Project>
