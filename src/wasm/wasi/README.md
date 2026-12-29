@@ -70,8 +70,11 @@ wazig wasi-sdk <directory>
 ```
 
 Set `WasiLinkerPath` to `<directory>/bin/wazig-linker`, or `wazig-linker.exe` on Windows. `WASI_SDK_PATH` can be the
-WASI SDK or `<directory>/`, with the slash at the end. Don't use the directory for WASI 0.2, because the C library of
-wazig has no sockets there, and the host doesn't link.
+WASI SDK or `<directory>/`, with the slash at the end.
+
+For WASI 0.2, the directory works as `WASI_SDK_PATH` too, without `WasiLinkerPath`, but not for apps that use
+`System.Net.Sockets`. .NET waits for sockets there with internal functions of wasi-libc, which wazig doesn't have, and
+throws `PlatformNotSupportedException`. Use WASI 0.3 for these apps, or the WASI SDK.
 
 Run the component with the WASI 0.3 support of Wasmtime turned on:
 

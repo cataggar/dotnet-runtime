@@ -478,8 +478,9 @@
       <_WasiRelinkLinkFlags Include="-Wl,--error-limit=0" />
       <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.2'" Include="-lc -lc++ -lc++abi -lunwind -ldl" />
       <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.3'" Include="-lc -ldl" />
-      <!-- wasm-merge, which composes the ReadyToRun image, cannot parse the DWARF 5 of a libc that is compiled when linking. -->
-      <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.3' and '$(_WasiRelinkEnableCompositeR2RImports)' == 'true'" Include="-Wl,--strip-debug" />
+      <!-- wasm-merge, which composes the ReadyToRun image, cannot read the debug information of the libc that wazig compiles
+           when linking (https://github.com/wazig-dev/wazig/issues/334). -->
+      <_WasiRelinkLinkFlags Condition="'$(_WasiRelinkEnableCompositeR2RImports)' == 'true' and ('$(WasiVersion)' == '0.3' or Exists('$(WasiSdkBinPath)wazig-linker$(_ExeExt)'))" Include="-Wl,--strip-debug" />
       <_WasiRelinkLinkFlags Include="-lwasi-emulated-process-clocks -lwasi-emulated-signal -lwasi-emulated-mman -lwasi-emulated-getpid" />
       <_WasiRelinkLinkFlags Condition="'$(WasiLinkerPath)' == '$(_WasiClangxx)'" Include="-fuse-ld=&quot;$(_WasiComponentLd.Replace('\','/'))&quot;" />
       <_WasiRelinkLinkFlags Include="-Wl,-z,stack-size=8388608" />
