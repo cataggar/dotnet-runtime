@@ -62,7 +62,7 @@ same runtime pack. This is experimental:
   pollables, such as those of generated bindings for WASI 0.2 interfaces.
 - `HttpResponseMessage.TrailingHeaders` is not set, as with WASI 0.2.
 
-[wazig](https://github.com/wazig-dev/wazig) works, in a version newer than v1.0.0-beta.2. It can write a directory
+[wazig](https://github.com/wazig-dev/wazig) works, since v1.0.0-beta.3. It can write a directory
 with the layout of the WASI SDK, which contains the linker driver:
 
 ```
@@ -81,6 +81,23 @@ Run the component with the WASI 0.3 support of Wasmtime turned on:
 ```
 wasmtime run -W exceptions=y -S p3,http --dir . corerun <app>.dll
 ```
+
+#### Asynchronous exports
+
+`wasi:cli/run` returns to the host while an asynchronous `Main` waits. An app can export other functions in the same
+way. The host can then call them again while earlier calls wait, and all calls run in one instance of the runtime. The
+[`http-handler-p3`](../../samples/wasm/wasi/http-handler-p3) sample is an HTTP server that exports `wasi:http/handler`:
+
+```
+wasmtime serve -W exceptions=y -S p3,cli,http --dir . corerun
+```
+
+- With ReadyToRun, `wasmtime serve` also needs `-O pooling-allocator=n`, because the image is too large for the default
+  limits.
+- The sample contains the bindings. The generator of `wit-bindgen` for C# doesn't use the event loop of .NET, so exports
+  can't wait for `Task.Delay`, for example.
+- The C library can only wait for sockets in a blocking call. While `System.Net.Sockets` is used in one of several
+  calls, the others and the host only get a turn every 30 ms, or when there is an event.
 
 For more detailed WASI build and configuration guidance, see the [WASI build documentation](../../../docs/workflow/building/libraries/webassembly-instructions.md).
 
