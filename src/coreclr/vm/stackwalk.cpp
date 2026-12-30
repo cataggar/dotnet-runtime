@@ -2273,7 +2273,12 @@ StackWalkAction StackFrameIterator::NextRaw(void)
 #ifndef NO_FIXED_STACK_LIMIT
         FAIL_IF_SPECULATIVE_WALK(m_crawl.pThread->IsExecutingOnAltStack() || newSP >= m_crawl.pThread->GetCachedStackLimit());
 #endif // !NO_FIXED_STACK_LIMIT
+#ifdef TARGET_WASMARCH
+        // The host can call managed code while the stack is empty. The SP of the caller is then the stack base.
+        FAIL_IF_SPECULATIVE_WALK(m_crawl.pThread->IsExecutingOnAltStack() || newSP <= m_crawl.pThread->GetCachedStackBase());
+#else
         FAIL_IF_SPECULATIVE_WALK(m_crawl.pThread->IsExecutingOnAltStack() || newSP < m_crawl.pThread->GetCachedStackBase());
+#endif // TARGET_WASMARCH
 
 #undef FAIL_IF_SPECULATIVE_WALK
 
