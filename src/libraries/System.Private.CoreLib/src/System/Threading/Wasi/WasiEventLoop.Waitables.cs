@@ -131,6 +131,8 @@ namespace System.Threading
                         timeout = timeout == Timeout.Infinite ? maxBlockingTimeMs : Math.Min(timeout, maxBlockingTimeMs);
                     }
                 }
+
+                LeaveWaitableSet();
 #endif
 
                 PollWaitables(CollectionsMarshal.AsSpan(pollEvents), waitables, timeout);

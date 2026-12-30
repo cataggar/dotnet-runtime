@@ -38,6 +38,7 @@ namespace System.Threading
         private static int s_lastExportId;
         private static Export? s_waiter;
         private static int s_waitableSet;
+        private static bool s_areWaitablesJoined;
         private static int s_timerSubtask;
         private static long s_timerDueTimeMs;
 
@@ -266,7 +267,24 @@ namespace System.Threading
             {
                 WasiAsyncInterop.JoinWaitableSet(holder.Waitable, s_waitableSet);
             }
+            s_areWaitablesJoined = true;
             return true;
+        }
+
+        // The C library can't poll waitables that are in a set.
+        private static void LeaveWaitableSet()
+        {
+            if (s_areWaitablesJoined)
+            {
+                s_areWaitablesJoined = false;
+                foreach (WaitableHolder holder in s_waitables)
+                {
+                    if (!holder.IsCompleted)
+                    {
+                        WasiAsyncInterop.JoinWaitableSet(holder.Waitable, 0);
+                    }
+                }
+            }
         }
 
         private static bool TryJoinTimer()
