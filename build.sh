@@ -35,5 +35,6 @@ cp -R "$here/visual" "$visual"
 ./dotnet.sh publish "$visual/Visual.csproj" -c Release -p:TargetOS=wasi -p:TargetArchitecture=wasm
 
 cd "$here"
-wazig run pack.zig -- "$source/$visual/bin/wasi-wasm/AppBundle/managed/corerun" visuals-dotnet.wasm
+app=$source/$visual/bin/wasi-wasm/AppBundle/managed
+wazig run pack.zig -- "$app/corerun" "$app/module.wasm" visuals-dotnet.wasm
 ls -l visuals-dotnet.wasm

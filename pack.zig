@@ -1,13 +1,14 @@
 //! Makes a .NET visual run where there is no WASI, as on https://wazig.dev/:
 //!
-//!     wazig run pack.zig -- <in.wasm> <out.wasm>
+//!     wazig run pack.zig -- <in.wasm> <module.wasm> <out.wasm>
 //!
 //! The input is a component that the build of .NET made for the world
 //! `wazig:visual/visual-generator`. It imports WASI, although a visual hardly
-//! uses it. The output has the same .NET in it, next to a small module that
-//! answers the calls to WASI. It imports only the types of `wazig:visual`, and
-//! has the plain structure of the visuals written in Zig, without a component
-//! inside of the component. The page needs both.
+//! uses it. The module is the one with .NET in it, as Visual.csproj wrote it
+//! again. The output has that module, next to a small one that answers the
+//! calls to WASI. It imports only the types of `wazig:visual`, and has the
+//! plain structure of the visuals written in Zig, without a component inside of
+//! the component. The page needs both.
 
 const std = @import("std");
 const Io = std.Io;
@@ -20,18 +21,18 @@ const component_header = "\x00asm\x0d\x00\x01\x00";
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len != 3) std.process.fatal("usage: pack <in.wasm> <out.wasm>", .{});
+    if (args.len != 4) std.process.fatal("usage: pack <in.wasm> <module.wasm> <out.wasm>", .{});
     const input = try Io.Dir.cwd().readFileAlloc(init.io, args[1], arena, .limited(1 << 28));
-    const output = pack(arena, input) catch |err| switch (err) {
+    const dotnet = try Io.Dir.cwd().readFileAlloc(init.io, args[2], arena, .limited(1 << 28));
+    const output = pack(arena, input, dotnet) catch |err| switch (err) {
         error.OutOfMemory, error.WriteFailed => return err,
         else => std.process.fatal("{s} is not a visual that the build of .NET made: {t}", .{ args[1], err }),
     };
-    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[2], .data = output });
+    try Io.Dir.cwd().writeFile(init.io, .{ .sub_path = args[3], .data = output });
 }
 
-fn pack(arena: std.mem.Allocator, input: []const u8) ![]const u8 {
+fn pack(arena: std.mem.Allocator, input: []const u8, dotnet: []const u8) ![]const u8 {
     if (!std.mem.startsWith(u8, input, component_header)) return error.NotAComponent;
-    var dotnet: []const u8 = "";
     var types: []const u8 = "";
     var last_types: []const u8 = "";
     var package: []const u8 = "";
@@ -41,10 +42,6 @@ fn pack(arena: std.mem.Allocator, input: []const u8) ![]const u8 {
         const id = try r.takeByte();
         const body = try r.take(try r.takeLeb128(u32));
         switch (id) {
-            // .NET is by far the largest module.
-            1 => if (body.len > dotnet.len) {
-                dotnet = body;
-            },
             7 => last_types = body,
             10 => {
                 var import: Io.Reader = .fixed(body);

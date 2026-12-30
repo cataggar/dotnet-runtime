@@ -59,4 +59,12 @@
     <MakeDir Directories="$(EmbeddedDir)" />
     <Exec Command="wazig run &quot;$(MSBuildThisFileDirectory)embed.zig&quot; -- &quot;$(EmbeddedDir)&quot; @(CompiledAssembly->'&quot;%(Identity)&quot;', ' ')" />
   </Target>
+
+  <!--
+    The module again, without types that need garbage collection. The step before this one makes some, for exceptions,
+    and zabt 1.0.0-beta.2 does not accept them where they are. pack.zig takes the module from here.
+  -->
+  <Target Name="WriteModule" AfterTargets="_WasiCoreCLRComposeReadyToRun">
+    <Exec Command="&quot;$(BinaryenCacheDir)bin/wasm-opt&quot; &quot;$(_WasiR2RComposeOutputDir)final.wasm&quot; --all-features --disable-gc -o &quot;$(WasmAppDir)managed/module.wasm&quot;" />
+  </Target>
 </Project>
