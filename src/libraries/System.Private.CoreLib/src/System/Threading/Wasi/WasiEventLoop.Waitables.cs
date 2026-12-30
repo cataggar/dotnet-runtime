@@ -115,6 +115,24 @@ namespace System.Threading
                     nextTimerMs == long.MaxValue ? Timeout.Infinite :
                     (int)Math.Clamp(nextTimerMs - Environment.TickCount64, 0, int.MaxValue);
 
+#if !NATIVEAOT
+                if (s_runningExport is not null && timeout != 0)
+                {
+                    if (hooks.Count == 0)
+                    {
+                        // RunExport then lets the host wait.
+                        return;
+                    }
+
+                    // The C library can only wait for file descriptors in a blocking call.
+                    int maxBlockingTimeMs = GetMaxBlockingTimeMs(s_runningExport);
+                    if (maxBlockingTimeMs != Timeout.Infinite)
+                    {
+                        timeout = timeout == Timeout.Infinite ? maxBlockingTimeMs : Math.Min(timeout, maxBlockingTimeMs);
+                    }
+                }
+#endif
+
                 PollWaitables(CollectionsMarshal.AsSpan(pollEvents), waitables, timeout);
 
                 // An event is only delivered once and ends its operation, so rule out cancellation
@@ -197,6 +215,11 @@ namespace System.Threading
                 if (!IsCompleted)
                 {
                     IsCompleted = true;
+
+#if !NATIVEAOT
+                    // A waitable in a set can't be used synchronously.
+                    WasiAsyncInterop.JoinWaitableSet(Waitable, 0);
+#endif
                     SetResult(cancelOperation(Waitable));
                 }
             }

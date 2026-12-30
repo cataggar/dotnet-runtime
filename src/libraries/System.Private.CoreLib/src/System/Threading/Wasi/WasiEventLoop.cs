@@ -58,23 +58,7 @@ namespace System.Threading
 
         internal static T PollWasiEventLoopUntilResolved<T>(Task<T> mainTask)
         {
-            try
-            {
-                s_mainTask = mainTask;
-                while (!mainTask.IsCompleted)
-                {
-#if FEATURE_PERFTRACING && CORECLR && !FEATURE_MULTITHREADING
-                    // Before Dispatch, which can block in wasi:io/poll, so the pump's timer is registered first.
-                    WasiEventPipeJobs.Pump();
-#endif
-                    ThreadPoolWorkQueue.Dispatch();
-                    WasiFinalizerScheduler.DrainIfPending();
-                }
-            }
-            finally
-            {
-                s_mainTask = null;
-            }
+            RunUntilCompleted(mainTask);
 
             // The pump loop above guarantees the task is completed, so GetResult() never
             // reaches the blocking (PNSE-throwing) wait. It propagates with await semantics:
@@ -84,28 +68,49 @@ namespace System.Threading
 
         internal static void PollWasiEventLoopUntilResolvedVoid(Task mainTask)
         {
-            try
-            {
-                s_mainTask = mainTask;
-                while (!mainTask.IsCompleted)
-                {
-#if FEATURE_PERFTRACING && CORECLR && !FEATURE_MULTITHREADING
-                    // Before Dispatch, which can block in wasi:io/poll, so the pump's timer is registered first.
-                    WasiEventPipeJobs.Pump();
-#endif
-                    ThreadPoolWorkQueue.Dispatch();
-                    WasiFinalizerScheduler.DrainIfPending();
-                }
-            }
-            finally
-            {
-                s_mainTask = null;
-            }
+            RunUntilCompleted(mainTask);
 
             // The pump loop above guarantees the task is completed, so GetResult() never
             // reaches the blocking (PNSE-throwing) wait. It propagates with await semantics:
             // the original exception for faults and TaskCanceledException for cancellation.
             mainTask.GetAwaiter().GetResult();
+        }
+
+        private static void RunUntilCompleted(Task mainTask)
+        {
+            // The app can call this in an export that could return to the host otherwise.
+            Task? outerMainTask = s_mainTask;
+#if !NATIVEAOT
+            Export? outerRunningExport = s_runningExport;
+#endif
+            try
+            {
+                s_mainTask = mainTask;
+#if !NATIVEAOT
+                s_runningExport = null;
+#endif
+                while (!mainTask.IsCompleted)
+                {
+                    RunWorkItems();
+                }
+            }
+            finally
+            {
+                s_mainTask = outerMainTask;
+#if !NATIVEAOT
+                s_runningExport = outerRunningExport;
+#endif
+            }
+        }
+
+        private static void RunWorkItems()
+        {
+#if FEATURE_PERFTRACING && CORECLR && !FEATURE_MULTITHREADING
+            // Before Dispatch, which can block in wasi:io/poll, so the pump's timer is registered first.
+            WasiEventPipeJobs.Pump();
+#endif
+            ThreadPoolWorkQueue.Dispatch();
+            WasiFinalizerScheduler.DrainIfPending();
         }
 
         internal static void ScheduleCheck()

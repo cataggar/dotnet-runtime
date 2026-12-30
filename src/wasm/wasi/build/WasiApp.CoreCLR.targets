@@ -85,7 +85,8 @@
        The libraries have P/Invokes for both WASI 0.2 and 0.3 and choose at run time, so exclude those of the other version. -->
   <ItemGroup Condition="'$(WasiVersion)' == '0.2'">
     <NetCoreAppComponentType Include="WasiHttpWorld_component_type" />
-    <_WasiExcludedImport Include="$root![subtask-cancel];$root![subtask-drop]" />
+    <_WasiExcludedImport Include="$root" />
+    <_WasiExcludedImport Include="wasi:clocks/monotonic-clock@0.3.0" />
     <_WasiExcludedImport Include="wasi:http/client@0.3.0;wasi:http/types@0.3.0" />
   </ItemGroup>
   <ItemGroup Condition="'$(WasiVersion)' == '0.3'">
@@ -405,7 +406,10 @@
 
   <Target Name="_WasiCoreCLRResolveLinkLibraries">
     <PropertyGroup>
+      <!-- libWasiHost.a has an asynchronous wasi:cli/run, which returns to the host while Main waits. -->
+      <_WasiRelinkAsyncRun Condition="'$(_WasiRelinkHostArchive)' == '' and '$(WasiVersion)' == '0.3'">true</_WasiRelinkAsyncRun>
       <_WasiRelinkHostArchive Condition="'$(_WasiRelinkHostArchive)' == ''">$(WasiCoreCLRHostNativeDir)libWasiHost.a</_WasiRelinkHostArchive>
+      <_WasiRelinkAsyncRunWit>$(_WasiRelinkObjDir)async-run.wit</_WasiRelinkAsyncRunWit>
     </PropertyGroup>
     <ItemGroup>
       <_WasiRelinkWit Include="@(NetCoreAppComponentType->'$(MicrosoftNetCoreAppRuntimePackRidNativeDir)%(Identity).wit')" />
@@ -458,6 +462,11 @@
     <ItemGroup>
       <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.2'" Include="--target=wasm32-unknown-wasip2" />
       <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.3'" Include="--target=wasm32-wasip3" />
+      <!-- As a reactor, the C library doesn't export its own wasi:cli/run. -->
+      <_WasiRelinkLinkFlags Condition="'$(_WasiRelinkAsyncRun)' == 'true'" Include="-mexec-model=reactor" />
+      <_WasiRelinkLinkFlags Condition="'$(_WasiRelinkAsyncRun)' == 'true'" Include="&quot;-Wl,--export=[async-lift]wasi:cli/run@0.3.0#run&quot;" />
+      <_WasiRelinkLinkFlags Condition="'$(_WasiRelinkAsyncRun)' == 'true'" Include="&quot;-Wl,--export=[callback][async-lift]wasi:cli/run@0.3.0#run&quot;" />
+      <_WasiRelinkWit Condition="'$(_WasiRelinkAsyncRun)' == 'true'" Include="$(_WasiRelinkAsyncRunWit)" />
       <_WasiRelinkLinkFlags Include="$(_WasiRelinkOptFlag)" />
       <_WasiRelinkLinkFlags Include="-DNDEBUG" Condition="'$(Configuration)' != 'Debug'" />
       <_WasiRelinkLinkFlags Include="-Wl,--gc-sections" />
@@ -500,6 +509,9 @@
       <_WasiRelinkLinkFlags Include="@(_WasiHostLibsPost->'&quot;%(Identity)&quot;')" />
       <_WasiRelinkLinkFlags Include="-o &quot;$(_WasiRelinkOutput.Replace('\','/'))&quot;" />
     </ItemGroup>
+    <WriteLinesToFile Condition="'$(_WasiRelinkAsyncRun)' == 'true'"
+                      Lines="package dotnet:async-run%3B;world async-run { export wasi:cli/run@0.3.0%3B }"
+                      File="$(_WasiRelinkAsyncRunWit)" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <WriteLinesToFile Lines="@(_WasiRelinkLinkFlags->Replace('\','/'))" File="$(_WasiRelinkLinkRsp)" Overwrite="true" WriteOnlyWhenDifferent="true" />
 
     <Message Text="Linking CoreCLR-WASI host $(_WasiRelinkOutput) ..." Importance="High" />
@@ -508,6 +520,7 @@
 
     <ItemGroup>
       <FileWrites Include="$(_WasiRelinkLinkRsp);$(_WasiRelinkOutput)" />
+      <FileWrites Condition="'$(_WasiRelinkAsyncRun)' == 'true'" Include="$(_WasiRelinkAsyncRunWit)" />
     </ItemGroup>
   </Target>
 

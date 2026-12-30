@@ -3008,6 +3008,11 @@
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\ThreadPool.Wasi.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\TimerQueue.Wasi.cs" />
   </ItemGroup>
+  <!-- NativeAOT doesn't support WASI 0.3, and would import its functions in a WASI 0.2 component. -->
+  <ItemGroup Condition="'$(TargetsWasi)' == 'true' and '$(FeatureCoreCLR)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Wasi\WasiAsyncInterop.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Wasi\WasiEventLoop.Exports.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(TargetsWasi)' == 'true' and '$(FeatureMultithreading)' != 'true' and '$(FeaturePerfTracing)' == 'true' and '$(FeatureCoreCLR)' == 'true'">
     <Compile Include="$(MSBuildThisFileDirectory)System\Threading\Wasi\WasiEventPipeJobs.cs" />
   </ItemGroup>

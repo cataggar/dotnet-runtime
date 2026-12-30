@@ -5,8 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using System.Runtime.CompilerServices;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.DotNet.XHarness.TestRunners.Common;
 using Microsoft.DotNet.XHarness.TestRunners.Xunit;
@@ -16,26 +14,10 @@ public class WasmTestRunner : WasmApplicationEntryPoint
     protected int MaxParallelThreadsFromArg { get; set; }
     protected override int? MaxParallelThreads => RunInParallel ? MaxParallelThreadsFromArg : base.MaxParallelThreads;
 
-#if TARGET_WASI
-    public static int Main(string[] args)
-    {
-        // SAFETY: To be audited
-        unsafe
-        {
-            return PollWasiEventLoopUntilResolved((Thread)null!, MainAsync(args));
-        }
-
-        [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "PollWasiEventLoopUntilResolved")]
-        static unsafe extern T PollWasiEventLoopUntilResolved<T>(Thread t, Task<T> mainTask);
-    }
-
-
-#else
     public static Task<int> Main(string[] args)
     {
         return MainAsync(args);
     }
-#endif
 
     // WASM-TODO: workaround for https://github.com/dotnet/runtime/issues/122972
     protected override IEnumerable<TestAssemblyInfo> GetTestAssemblies()

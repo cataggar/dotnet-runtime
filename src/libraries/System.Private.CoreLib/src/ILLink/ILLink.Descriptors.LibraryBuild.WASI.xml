@@ -7,6 +7,8 @@
 			<method name="RegisterWasiPollHook" />
 			<method name="GetUsesWasiWaitables" />
 			<method name="RegisterWasiWaitable" />
+			<method name="StartWasiExport" />
+			<method name="ContinueWasiExport" />
 			<method name="PollWasiEventLoopUntilResolved" />
 			<method name="PollWasiEventLoopUntilResolvedVoid" />
 		</type>

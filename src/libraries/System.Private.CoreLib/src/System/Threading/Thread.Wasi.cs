@@ -30,6 +30,19 @@ namespace System.Threading
             return WasiEventLoop.RegisterWaitable(waitable, cancelOperation, cancellationToken);
         }
 
+#if !NATIVEAOT
+        // for exports with the callback ABI of WASI 0.3
+        internal static int StartWasiExport(Task resultTask, Action? returnResult, Task completionTask)
+        {
+            return WasiEventLoop.StartExport(resultTask, returnResult, completionTask);
+        }
+
+        internal static int ContinueWasiExport(int eventCode, int waitable, uint payload)
+        {
+            return WasiEventLoop.ContinueExport(eventCode, waitable, payload);
+        }
+#endif
+
         internal static T PollWasiEventLoopUntilResolved<T>(Task<T> mainTask)
         {
             return WasiEventLoop.PollWasiEventLoopUntilResolved<T>(mainTask);
