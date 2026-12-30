@@ -6,16 +6,16 @@ This branch has no history in common with the .NET runtime. It only holds this e
 
 ## Try it
 
-1. Install [zabt](https://github.com/wazig-dev/zabt), a set of WebAssembly tools, with [ghr](https://cataggar.github.io/ghr/):
+1. Install [zabt](https://github.com/wazig-dev/zabt) 1.0.0-beta.3 or newer, a set of WebAssembly tools, with [ghr](https://cataggar.github.io/ghr/):
 
    ```sh
    ghr install wazig-dev/zabt
    ```
 
-2. Download the component (7 MB) with zabt:
+2. Download the component (7 MB) with zabt, which saves it as `visuals-dotnet.wasm`:
 
    ```sh
-   zabt oci pull ghcr.io/wazig-dev/visuals-dotnet:0.1.0 -o visuals-dotnet.wasm
+   zabt oci pull ghcr.io/wazig-dev/visuals-dotnet:0.1.0
    ```
 
 3. Open <https://wazig.dev/>, and drag and drop `visuals-dotnet.wasm` onto the page.
