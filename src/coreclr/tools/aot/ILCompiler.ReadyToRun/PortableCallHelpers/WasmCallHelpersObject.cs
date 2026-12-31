@@ -48,10 +48,12 @@ namespace ILCompiler.PortableCallHelpers
         /// <paramref name="callbacks"/> must have gone through <see cref="PInvokeTableGenerator.PrepareCallbacks"/>,
         /// which validates them, sorts them and assigns their symbols. <paramref name="nativeSignatures"/> are the
         /// native signatures, and <paramref name="managedSignatures"/> the portable entry point
-        /// signatures of the methods the runtime implements natively.
+        /// signatures of the methods the runtime implements natively. The exports of the callbacks in
+        /// <paramref name="moduleExports"/> initialize the runtime for <paramref name="entryAssembly"/>.
         /// </remarks>
         public static void Emit(Stream output, NodeFactory factory,
             List<PInvokeInfo> pinvokes, PInvokeTableModel model, List<PInvokeCallback> callbacks,
+            HashSet<PInvokeCallback> moduleExports, string entryAssembly,
             IEnumerable<WasmSignature> nativeSignatures, IEnumerable<WasmSignature> managedSignatures,
             InteropLogger log, Logger logger)
         {
@@ -60,7 +62,7 @@ namespace ILCompiler.PortableCallHelpers
 
             WasmImportTableGenerator.AddImportTable(builder.Root, factory, pinvokes, log);
             AddPInvokeResolvers(builder, factory, strings, model);
-            AddReverseThunks(builder, factory, strings, callbacks);
+            AddReverseThunks(builder, factory, strings, callbacks, moduleExports, entryAssembly);
             AddInterpToNativeThunks(builder, factory, strings, nativeSignatures, managedSignatures);
             builder.Write(output, logger);
         }
@@ -109,7 +111,8 @@ namespace ILCompiler.PortableCallHelpers
         }
 
         /// <summary>Adds the native-to-interpreter wrappers and the <c>g_ReverseThunks</c> table that lists them.</summary>
-        private static void AddReverseThunks(Builder builder, NodeFactory factory, StringPoolNode strings, List<PInvokeCallback> callbacks)
+        private static void AddReverseThunks(Builder builder, NodeFactory factory, StringPoolNode strings, List<PInvokeCallback> callbacks,
+            HashSet<PInvokeCallback> moduleExports, string entryAssembly)
         {
             var entries = new List<(uint Hash, int Key, ReverseThunkStateNode State, FunctionNode Thunk)>(callbacks.Count);
             foreach (PInvokeCallback cb in callbacks)
@@ -124,7 +127,7 @@ namespace ILCompiler.PortableCallHelpers
                 var thunk = new ReverseThunkFunctionNode(factory, strings, cb, signature, state);
                 builder.Root(thunk);
                 if (cb.IsExport)
-                    builder.Root(new ReverseThunkExportFunctionNode(factory, cb.EntryPoint, thunk));
+                    builder.Root(new ReverseThunkExportFunctionNode(factory, strings, cb.EntryPoint, thunk, moduleExports.Contains(cb) ? entryAssembly : null));
 
                 entries.Add((PInvokeTableGenerator.HashString(cb.Key), strings.Add(cb.Key), state, thunk));
             }
@@ -451,17 +454,35 @@ namespace ILCompiler.PortableCallHelpers
         /// <summary>The named export of an exported [UnmanagedCallersOnly] method, which calls its <c>Call_*</c> wrapper.</summary>
         private sealed class ReverseThunkExportFunctionNode : FunctionNode
         {
-            private readonly ReverseThunkFunctionNode _thunk;
+            // The host defines this. It does nothing if the runtime is already initialized.
+            private const string InitializeRuntimeSymbol = "WasiHost_InitializeRuntime";
 
-            public ReverseThunkExportFunctionNode(NodeFactory factory, string name, ReverseThunkFunctionNode thunk)
+            private readonly StringPoolNode _strings;
+            private readonly ReverseThunkFunctionNode _thunk;
+            private readonly int? _entryAssembly;
+
+            public ReverseThunkExportFunctionNode(NodeFactory factory, StringPoolNode strings, string name, ReverseThunkFunctionNode thunk,
+                string entryAssembly)
                 : base(factory, name, thunk.FuncType)
-                => _thunk = thunk;
+            {
+                _strings = strings;
+                _thunk = thunk;
+                _entryAssembly = entryAssembly is null ? null : strings.Add(entryAssembly);
+            }
 
             public override int ClassCode => 1528410284;
 
             protected override void EmitCode(NodeFactory factory, ref WasmEmitter instructionEncoder, bool relocsOnly)
             {
                 List<WasmExpr> body = [];
+                if (_entryAssembly is int entryAssembly)
+                {
+                    WasmPointerType ptr = PointerType(factory);
+                    ExternFunctionSymbolNode initializeRuntime = ExternFunction(factory, InitializeRuntimeSymbol, Type([ptr.ValueType], [WasmValueType.I32]));
+                    body.AddRange(StringAddress(ptr, _strings, entryAssembly));
+                    body.AddRange([ControlFlow.Call(initializeRuntime), I32.Eqz, Block.If(WasmBlockType.Empty), ControlFlow.Unreachable, Block.End]);
+                }
+
                 for (int i = 0; i < FuncType.Params.Types.Length; i++)
                     body.Add(Local.Get(i));
                 body.Add(ControlFlow.Call(_thunk));

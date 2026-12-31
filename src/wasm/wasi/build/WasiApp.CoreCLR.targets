@@ -253,6 +253,7 @@
       <_WasiSysroot>$(WASI_SDK_PATH)share/wasi-sysroot</_WasiSysroot>
 
       <_WasiCallHelpersObjectPath>$(_WasiRelinkObjDir)callhelpers.o</_WasiCallHelpersObjectPath>
+      <_WasiCallHelpersExportsPath>$(_WasiRelinkObjDir)callhelpers-exports.txt</_WasiCallHelpersExportsPath>
       <_WasiRuntimeConfigPropertiesSourcePath Condition="'$(_WasiRuntimeConfigPropertiesSourcePath)' == ''">$(_WasiRelinkObjDir)runtimeconfig.cpp</_WasiRuntimeConfigPropertiesSourcePath>
 
       <_WasiRelinkCompileRsp>$(_WasiRelinkObjDir)compile.rsp</_WasiRelinkCompileRsp>
@@ -310,7 +311,17 @@
       <_Crossgen2GeneratorRsp>$(_WasiRelinkObjDir)callhelpers-generator.rsp</_Crossgen2GeneratorRsp>
     </PropertyGroup>
 
+    <!-- As with NativeAOT, WasmComponentTypeWit has the WIT world that the app is written for. The exports of that world are
+         the [UnmanagedCallersOnly] methods with an entry point. By default, only those of the app's assembly are exported.
+         Assemblies can also have their world in an AssemblyMetadata attribute, WasmComponentType. Nothing else is needed for
+         them. -->
+    <ItemGroup Condition="'@(WasmComponentTypeWit)' != ''">
+      <UnmanagedEntryPointsAssembly Include="$(AssemblyName)" />
+      <_Crossgen2GeneratorArg Include="@(UnmanagedEntryPointsAssembly->Distinct()->'--generateunmanagedentrypoints:%(Identity)')" />
+    </ItemGroup>
+
     <ItemGroup>
+      <_Crossgen2GeneratorArg Include="--entryassembly:$(AssemblyName).dll" />
       <_Crossgen2GeneratorArg Include="--targetos:wasi" />
       <_Crossgen2GeneratorArg Include="--targetarch:wasm" />
       <_Crossgen2GeneratorArg Include="--generate-portable-callhelpers:$(_WasiRelinkObjDir)" />
@@ -324,7 +335,14 @@
 
     <Exec Command="&quot;$(Crossgen2Path)&quot; &quot;@$(_Crossgen2GeneratorRsp)&quot;" />
 
+    <ReadLinesFromFile File="$(_WasiCallHelpersExportsPath)">
+      <Output TaskParameter="Lines" ItemName="_WasiRelinkExport" />
+    </ReadLinesFromFile>
+
     <ItemGroup>
+      <_WasiRelinkWit Include="@(WasmComponentTypeWit->'%(FullPath)');$(_WasiRelinkObjDir)component-types\*.wit" />
+      <_WasiRelinkExtraLinkFlag Include="@(_WasiRelinkExport->'&quot;-Wl,--export=%(Identity)&quot;')" />
+      <FileWrites Include="$(_WasiCallHelpersExportsPath)" />
       <FileWrites Include="$(_Crossgen2GeneratorRsp);$(_WasiCallHelpersObjectPath)" />
       <_WasiRelinkObject Include="$(_WasiCallHelpersObjectPath)" />
     </ItemGroup>

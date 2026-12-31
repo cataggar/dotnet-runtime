@@ -103,7 +103,7 @@ internal static unsafe class HttpHandler
 
     static HttpHandler() => NativeMemory.Clear((void*)s_noTrailers, 64);
 
-    [UnmanagedCallersOnly(EntryPoint = "HttpHandler_Handle")]
+    [UnmanagedCallersOnly(EntryPoint = "[async-lift]wasi:http/handler@0.3.0#handle")]
     private static int Handle(int request)
     {
         string path = TakePath(request);
@@ -114,7 +114,7 @@ internal static unsafe class HttpHandler
         return StartWasiExport(null, response.Task, () => ReturnResponse(response.Task.Result), completion);
     }
 
-    [UnmanagedCallersOnly(EntryPoint = "HttpHandler_Continue")]
+    [UnmanagedCallersOnly(EntryPoint = "[callback][async-lift]wasi:http/handler@0.3.0#handle")]
     private static int Continue(int eventCode, int waitable, uint payload) =>
         ContinueWasiExport(null, eventCode, waitable, payload);
 
