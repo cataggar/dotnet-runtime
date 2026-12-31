@@ -1,0 +1,20 @@
+package sample:greeter;
+
+interface greeter {
+  record person { name: string, languages: list<string> }
+
+  variant problem {
+    no-languages,
+    unknown-language(string),
+  }
+
+  /// Greets a person in each of their languages, after a delay.
+  greet: async func(person: person, delay-ms: u32) -> result<list<string>, problem>;
+
+  /// Returns the squares of the numbers from 1.
+  squares: async func(count: u32) -> stream<u64>;
+}
+
+world app {
+  export greeter;
+}

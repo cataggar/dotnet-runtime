@@ -1,0 +1,23 @@
+<Project>
+  <!--
+    Generates bindings for the WIT files of a project in this repository:
+
+      <Wit Include="wit\**\*.wit" World="name" />
+
+    World can be omitted if there is only one. Files in a folder "deps" are only used by the others. The item is the same as
+    that of componentize-dotnet, which runs wit-bindgen for it.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)WitBindingsGenerator\WitBindingsGenerator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false"
+                      SetTargetFramework="TargetFramework=netstandard2.0"
+                      GlobalPropertiesToRemove="TargetOS;TargetArchitecture;RuntimeIdentifier;SelfContained;PublishReadyToRun" />
+    <AdditionalFiles Include="@(Wit)" WitWorld="%(Wit.World)" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="WitWorld" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+</Project>

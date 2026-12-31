@@ -103,6 +103,8 @@ wasmtime serve -W exceptions=y -S p3,cli,http --dir . corerun
   limits.
 - The sample contains the bindings. The generator of `wit-bindgen` for C# doesn't use the event loop of .NET, so exports
   can't wait for `Task.Delay`, for example.
+- [`bindings`](bindings/README.md) has a prototype of a source generator for WIT files that does. The
+  [`wit-exports`](../../samples/wasm/wasi/wit-exports) sample uses it.
 - The C library can only wait for sockets in a blocking call. While `System.Net.Sockets` is used in one of several
   calls, the others and the host only get a turn every 30 ms, or when there is an event.
 
