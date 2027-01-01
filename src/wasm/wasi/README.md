@@ -62,7 +62,7 @@ same runtime pack. This is experimental:
   pollables, such as those of generated bindings for WASI 0.2 interfaces.
 - `HttpResponseMessage.TrailingHeaders` is not set, as with WASI 0.2.
 
-[wazig](https://github.com/wazig-dev/wazig) works, since v1.0.0-beta.3. It can write a directory
+[wazig](https://github.com/wazig-dev/wazig) works, since v1.0.0-beta.4. It can write a directory
 with the layout of the WASI SDK, which contains the linker driver:
 
 ```
@@ -96,8 +96,6 @@ wasmtime serve -W exceptions=y -S p3,cli,http --dir . corerun
   limits.
 - The sample contains the bindings. The generator of `wit-bindgen` for C# doesn't use the event loop of .NET, so exports
   can't wait for `Task.Delay`, for example.
-- The C library can only wait for sockets in a blocking call. While `System.Net.Sockets` is used in one of several
-  calls, the others and the host only get a turn every 30 ms, or when there is an event.
 
 For more detailed WASI build and configuration guidance, see the [WASI build documentation](../../../docs/workflow/building/libraries/webassembly-instructions.md).
 
