@@ -103,12 +103,14 @@ With the cooperative threads of WASI 0.3, `Thread`, the thread pool and blocking
 the synchronous methods of `Socket`. They need a build of .NET for threads:
 
 ```
-WasmEnableThreads=true ./build.sh -os wasi -subset clr.runtime+clr.corelib+clr.nativecorelib+clr.tools+libs+host.native -c Debug /p:WasmEnableThreads=true
+export WASI_SDK_PATH=<directory>/ WasmEnableThreads=true
+./build.sh -os wasi -subset clr.runtime+clr.corelib+clr.nativecorelib+clr.tools+libs+host.native -c Debug /p:WasmEnableThreads=true /p:WasiLinkerPath=<directory>/bin/wazig-linker
 ```
 
-`WASI_SDK_PATH` has to be a directory that `wazig wasi-sdk` wrote, because the WASI SDK only has these threads in an
-experimental sysroot with another ABI. Publish the app with `/p:WasmEnableThreads=true` too, which implies WASI 0.3, and
-turn the threads on in Wasmtime:
+`<directory>` has to be one that `wazig wasi-sdk` wrote, because the WASI SDK only has these threads in an experimental
+sysroot with another ABI. Delete `artifacts` before you switch between the builds with and without threads.
+
+Publish the app with `/p:WasmEnableThreads=true` too, which implies WASI 0.3, and turn the threads on in Wasmtime:
 
 ```
 wasmtime run -W exceptions=y,component-model-threading=y -S p3,http,max-fibers=1000 --dir . corerun <app>.dll
