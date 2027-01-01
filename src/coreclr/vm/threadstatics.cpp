@@ -393,9 +393,17 @@ void AllocateThreadStaticBoxes(MethodTable *pMT, PTRARRAYREF *ppRef)
             TypeHandle  th = pField->GetFieldTypeHandleThrowing();
             MethodTable* pFieldMT = th.GetMethodTable();
 
-            OBJECTREF obj = MethodTable::AllocateStaticBox(pFieldMT, pMT->HasFixedAddressVTStatics());
+            PinningHandleHolder pinningHandle;
+            OBJECTREF obj = MethodTable::AllocateStaticBox(pFieldMT, pMT->HasFixedAddressVTStatics(), &pinningHandle);
             uint8_t *pBase = (uint8_t*)OBJECTREFToObject(*ppRef);
             SetObjectReference((OBJECTREF*)(pBase + pField->GetOffset()), obj);
+#ifdef FEATURE_64BIT_ALIGNMENT
+            if (pinningHandle != NULL)
+            {
+                t_ThreadStatics.pThread->m_threadStaticPinningHandles.InsertHead(new SListElem<OBJECTHANDLE>(static_cast<OBJECTHANDLE>(pinningHandle)));
+                pinningHandle.Detach();
+            }
+#endif // FEATURE_64BIT_ALIGNMENT
         }
 
         pField++;
@@ -505,6 +513,14 @@ void FreeThreadStaticData(Thread* pThread)
     }
 
     delete[] pOldCollectibleTlsArrayData;
+
+#ifdef FEATURE_64BIT_ALIGNMENT
+    while (SListElem<OBJECTHANDLE>* pPinningHandle = pThread->m_threadStaticPinningHandles.RemoveHead())
+    {
+        DestroyPinningHandle(pPinningHandle->GetValue());
+        delete pPinningHandle;
+    }
+#endif // FEATURE_64BIT_ALIGNMENT
 
     while (pOldInFlightData != NULL)
     {

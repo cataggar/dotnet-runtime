@@ -1297,7 +1297,8 @@ public:
 
     void AllocateRegularStaticBoxes(OBJECTREF** ppStaticBase);
     void AllocateRegularStaticBox(FieldDesc* pField, Object** boxedStaticHandle);
-    static OBJECTREF AllocateStaticBox(MethodTable* pFieldMT, BOOL fPinned, bool canBeFrozen = false);
+    // If the box needs a handle to be pinned, the caller has to keep the handle as long as the field exists.
+    static OBJECTREF AllocateStaticBox(MethodTable* pFieldMT, BOOL fPinned, OBJECTHANDLE* pPinningHandle, bool canBeFrozen = false);
 
     void CheckRestore();
 
