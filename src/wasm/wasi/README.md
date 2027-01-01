@@ -97,6 +97,31 @@ wasmtime serve -W exceptions=y -S p3,cli,http --dir . corerun
 - The sample contains the bindings. The generator of `wit-bindgen` for C# doesn't use the event loop of .NET, so exports
   can't wait for `Task.Delay`, for example.
 
+#### Threads
+
+With the cooperative threads of WASI 0.3, `Thread`, the thread pool and blocking calls work, such as `Task.Wait`, `lock` and
+the synchronous methods of `Socket`. They need a build of .NET for threads:
+
+```
+WasmEnableThreads=true ./build.sh -os wasi -subset clr.runtime+clr.corelib+clr.nativecorelib+clr.tools+libs+host.native -c Debug /p:WasmEnableThreads=true
+```
+
+`WASI_SDK_PATH` has to be a directory that `wazig wasi-sdk` wrote, because the WASI SDK only has these threads in an
+experimental sysroot with another ABI. Publish the app with `/p:WasmEnableThreads=true` too, which implies WASI 0.3, and
+turn the threads on in Wasmtime:
+
+```
+wasmtime run -W exceptions=y,component-model-threading=y -S p3,http,max-fibers=1000 --dir . corerun <app>.dll
+```
+
+- Only one thread runs at a time, so an app doesn't get faster with more threads. `Environment.ProcessorCount` is 1.
+- Wasmtime ends an app that has more threads than `max-fibers`. By default, Wasmtime 51 only has room for about 60.
+- The host switches to another thread when one blocks or yields. The interpreter also yields in loops, so a loop that waits
+  for another thread doesn't block the app. Native code has to yield itself.
+- `wasi:cli/run` doesn't return to the host while `Main` waits, and an app can't export other functions. The C library
+  doesn't give them a stack and thread-local storage of their own, which they need while other threads exist.
+- ReadyToRun isn't supported.
+
 For more detailed WASI build and configuration guidance, see the [WASI build documentation](../../../docs/workflow/building/libraries/webassembly-instructions.md).
 
 ## How it works

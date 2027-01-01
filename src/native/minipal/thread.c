@@ -18,8 +18,8 @@ uint32_t minipal_get_current_process_id(void)
 
 #else // HOST_WINDOWS
 
-#if defined(__linux__) && !defined(_GNU_SOURCE)
-// glibc declares pthread_setname_np only when _GNU_SOURCE is defined before <pthread.h>.
+#if (defined(__linux__) || defined(__wasi__)) && !defined(_GNU_SOURCE)
+// glibc declares pthread_setname_np, and wasi-libc pthread_getattr_np, only when _GNU_SOURCE is defined before <pthread.h>.
 #define _GNU_SOURCE
 #elif defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 // pthread_threadid_np and pthread_setname_np are hidden by _XOPEN_SOURCE unless
@@ -151,6 +151,24 @@ bool minipal_get_current_thread_stack_bounds(void** low, void** high)
     *low = (void*)end;
     return true;
 #elif defined(__wasi__)
+#ifdef _REENTRANT
+    // The C library has no stack for the main thread, which uses the one of the linker.
+    pthread_attr_t attr;
+    void* addr = NULL;
+    size_t size = 0;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0)
+    {
+        int status = pthread_attr_getstack(&attr, &addr, &size);
+        pthread_attr_destroy(&attr);
+        if (status == 0 && addr != NULL)
+        {
+            *low = addr;
+            *high = (uint8_t*)addr + size;
+            return true;
+        }
+    }
+#endif // _REENTRANT
+
     *high = &__stack_high;
     // The stack can start at address zero, which the runtime doesn't accept as a limit.
     // Read the address through a volatile so the compiler can't assume it's non-null.

@@ -33,6 +33,8 @@ namespace System.Threading
             internal ManualResetEventSlim? SyncEvent;
             private UnixHandleAsyncContext? _owner;
 
+            internal UnixHandleAsyncContext AssociatedContext => _owner!;
+
             /// <summary>
             /// Whether this node should be treated as inline by the poll thread.
             /// Sync nodes are always inline (they just signal the ManualResetEvent).

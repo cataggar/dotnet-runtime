@@ -376,7 +376,14 @@ int main(int argc, char* argv[])
 // which can happen without Main having run.
 extern "C" bool WasiHost_InitializeRuntime(const char* assembly_path)
 {
+#ifdef __wasi_cooperative_threads__
+    // The thread of the export would use the stack and thread-local storage of the thread that ran last.
+    (void)assembly_path;
+    std::fprintf(stderr, "A component with exports other than wasi:cli/run can't use threads yet.\n");
+    return false;
+#else
     return s_host_handle != nullptr || initialize_runtime(pal::get_absolute_path(assembly_path));
+#endif
 }
 
 // The asynchronous wasi:cli/run of WASI 0.3, with its callback. WasiApp.CoreCLR.targets exports these for WASI 0.3, in place
