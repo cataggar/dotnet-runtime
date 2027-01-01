@@ -94,17 +94,7 @@ namespace System.Threading
                 waitables[i].Handle = holders[i].Waitable;
             }
 
-            var hooks = new List<DescriptorHook>(s_descriptorHooks.Count);
-            var pollEvents = new List<Interop.PollEvent>(s_descriptorHooks.Count);
-            foreach (DescriptorHook hook in s_descriptorHooks)
-            {
-                Interop.PollEvent pollEvent = hook.BeforePollHook(hook.State);
-                if (pollEvent.Events != Interop.PollEvents.POLLNONE)
-                {
-                    hooks.Add(hook);
-                    pollEvents.Add(pollEvent);
-                }
-            }
+            (List<DescriptorHook> hooks, List<Interop.PollEvent> pollEvents) = GetPollEvents();
 
             long nextTimerMs = TimerQueue.NextDueTimeMs;
             if (holders.Length > 0 || hooks.Count > 0 || nextTimerMs != long.MaxValue)
@@ -118,18 +108,8 @@ namespace System.Threading
 #if !NATIVEAOT
                 if (s_runningExport is not null && timeout != 0)
                 {
-                    if (hooks.Count == 0)
-                    {
-                        // RunExport then lets the host wait.
-                        return;
-                    }
-
-                    // The C library can only wait for file descriptors in a blocking call.
-                    int maxBlockingTimeMs = GetMaxBlockingTimeMs(s_runningExport);
-                    if (maxBlockingTimeMs != Timeout.Infinite)
-                    {
-                        timeout = timeout == Timeout.Infinite ? maxBlockingTimeMs : Math.Min(timeout, maxBlockingTimeMs);
-                    }
+                    // RunExport then lets the host wait.
+                    return;
                 }
 
                 LeaveWaitableSet();
@@ -157,19 +137,42 @@ namespace System.Threading
                     }
                 }
 
-                for (int i = 0; i < hooks.Count; i++)
-                {
-                    if (pollEvents[i].TriggeredEvents != Interop.PollEvents.POLLNONE && !hooks[i].IsDisposed)
-                    {
-                        hooks[i].OnReadyCallback(hooks[i].State, pollEvents[i].TriggeredEvents);
-                    }
-                }
+                InvokeReadyCallbacks(hooks, pollEvents);
             }
 
             // The hooks are checked for new operations before every poll.
             if (s_waitables.Count > 0 || s_descriptorHooks.Count > 0 || TimerQueue.NextDueTimeMs != long.MaxValue)
             {
                 ScheduleWaitablesCheck();
+            }
+        }
+
+        // The descriptors that have something to wait for, and their events.
+        private static (List<DescriptorHook> Hooks, List<Interop.PollEvent> PollEvents) GetPollEvents()
+        {
+            var hooks = new List<DescriptorHook>(s_descriptorHooks.Count);
+            var pollEvents = new List<Interop.PollEvent>(s_descriptorHooks.Count);
+            foreach (DescriptorHook hook in s_descriptorHooks)
+            {
+                Interop.PollEvent pollEvent = hook.BeforePollHook(hook.State);
+                if (pollEvent.Events != Interop.PollEvents.POLLNONE)
+                {
+                    hooks.Add(hook);
+                    pollEvents.Add(pollEvent);
+                }
+            }
+
+            return (hooks, pollEvents);
+        }
+
+        private static void InvokeReadyCallbacks(List<DescriptorHook> hooks, List<Interop.PollEvent> pollEvents)
+        {
+            for (int i = 0; i < hooks.Count; i++)
+            {
+                if (pollEvents[i].TriggeredEvents != Interop.PollEvents.POLLNONE && !hooks[i].IsDisposed)
+                {
+                    hooks[i].OnReadyCallback(hooks[i].State, pollEvents[i].TriggeredEvents);
+                }
             }
         }
 

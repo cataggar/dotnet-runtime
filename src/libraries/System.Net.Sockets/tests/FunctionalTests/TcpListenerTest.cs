@@ -101,7 +101,7 @@ namespace System.Net.Sockets.Tests
             listener.Stop();
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Fact]
         public async Task Pending_TrueWhenWaitingRequest()
         {
             var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -112,15 +112,19 @@ namespace System.Net.Sockets.Tests
             using (TcpClient client = new TcpClient(new IPEndPoint(IPAddress.Loopback, 0)))
             {
                 Task connectTask = client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
-                Assert.True(SpinWait.SpinUntil(() => listener.Pending(), 30000), "Expected Pending to be true within timeout");
-                listener.AcceptSocket().Dispose();
+                using var timeout = new CancellationTokenSource(TestSettings.PassingTestTimeout);
+                while (!listener.Pending())
+                {
+                    await Task.Delay(10, timeout.Token);
+                }
+                (await listener.AcceptSocketAsync()).Dispose();
                 await connectTask;
             }
             listener.Stop();
             Assert.Throws<InvalidOperationException>(() => listener.Pending());
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Fact]
         public void Accept_Invalid_Throws()
         {
             var listener = new TcpListener(IPAddress.Loopback, 0);

@@ -89,6 +89,12 @@ namespace System.Threading
 #if !NATIVEAOT
                 s_runningExport = null;
 #endif
+                // There is no check if an export let the host wait, and this is called by a continuation of the event.
+                if (UsesWaitables)
+                {
+                    ScheduleWaitablesCheck();
+                }
+
                 while (!mainTask.IsCompleted)
                 {
                     RunWorkItems();

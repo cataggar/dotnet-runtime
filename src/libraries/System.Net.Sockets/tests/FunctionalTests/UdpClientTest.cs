@@ -17,7 +17,7 @@ namespace System.Net.Sockets.Tests
 
         private const int DiscardPort = 9;
 
-        private ManualResetEventSlim _waitHandle = new ManualResetEventSlim(false);
+        private readonly TaskCompletionSource _sendCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         [Theory]
         [InlineData(AddressFamily.InterNetwork)]
@@ -394,7 +394,7 @@ namespace System.Net.Sockets.Tests
             }
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Fact]
         public void BeginSend_NegativeBytes_Throws()
         {
             using (UdpClient udpClient = new UdpClient(AddressFamily.InterNetwork))
@@ -409,7 +409,7 @@ namespace System.Net.Sockets.Tests
             }
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Fact]
         public void BeginSend_BytesMoreThanArrayLength_Throws()
         {
             using (UdpClient udpClient = new UdpClient(AddressFamily.InterNetwork))
@@ -424,17 +424,16 @@ namespace System.Net.Sockets.Tests
             }
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
-        public void BeginSend_AsyncOperationCompletes_Success()
+        [Fact]
+        public async Task BeginSend_AsyncOperationCompletes_Success()
         {
             using (UdpClient udpClient = new UdpClient())
             {
                 byte[] sendBytes = new byte[1];
                 IPEndPoint remoteServer = new IPEndPoint(IPAddress.Loopback, UnusedPort);
-                _waitHandle.Reset();
                 udpClient.BeginSend(sendBytes, sendBytes.Length, remoteServer, new AsyncCallback(AsyncCompleted), udpClient);
 
-                Assert.True(_waitHandle.Wait(TestSettings.PassingTestTimeout), "Timed out while waiting for connection");
+                await _sendCompleted.Task.WaitAsync(TestSettings.PassingTestTimeout);
             }
         }
 
@@ -540,7 +539,7 @@ namespace System.Net.Sockets.Tests
         {
             UdpClient udpService = (UdpClient)ar.AsyncState;
             udpService.EndSend(ar);
-            _waitHandle.Set();
+            _sendCompleted.SetResult();
         }
 
         [Theory]

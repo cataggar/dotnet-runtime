@@ -915,7 +915,6 @@ SystemNative_SetIPv6Address(uint8_t* socketAddress, int32_t socketAddressLen, ui
     return Error_SUCCESS;
 }
 
-#if defined(CMSG_SPACE)
 static int8_t IsStreamSocket(int socket)
 {
     int type;
@@ -924,6 +923,7 @@ static int8_t IsStreamSocket(int socket)
            && type == SOCK_STREAM;
 }
 
+#if defined(CMSG_SPACE)
 static void ConvertMessageHeaderToMsghdr(struct msghdr* header, const MessageHeader* messageHeader, int socket)
 {
     // sendmsg/recvmsg can return EMSGSIZE when msg_iovlen is greater than IOV_MAX.
@@ -941,6 +941,122 @@ static void ConvertMessageHeaderToMsghdr(struct msghdr* header, const MessageHea
     header->msg_control = messageHeader->ControlBuffer;
     header->msg_controllen = (uint32_t)messageHeader->ControlBufferLen;
     header->msg_flags = 0;
+}
+#else // CMSG_SPACE
+// There is no sendmsg and recvmsg here. For a stream socket, it is enough to use the first buffer, because the caller
+// continues with the others. A datagram has to be sent or received in one call, so several buffers need a copy of the data.
+static bool IsDatagramInSeveralBuffers(int socket, const MessageHeader* messageHeader)
+{
+    return messageHeader->IOVectorCount > 1 && !IsStreamSocket(socket);
+}
+
+static size_t GetTotalLength(const MessageHeader* messageHeader)
+{
+    size_t length = 0;
+    for (int32_t i = 0; i < messageHeader->IOVectorCount; i++)
+    {
+        if (!add_s(length, messageHeader->IOVectors[i].Count, &length))
+        {
+            return SIZE_MAX;
+        }
+    }
+
+    return length;
+}
+
+static ssize_t SendMessageHeader(int socket, const MessageHeader* messageHeader, int flags)
+{
+    const uint8_t* data = messageHeader->IOVectors[0].Base;
+    size_t length = messageHeader->IOVectors[0].Count;
+
+    uint8_t* copy = NULL;
+    if (IsDatagramInSeveralBuffers(socket, messageHeader))
+    {
+        length = GetTotalLength(messageHeader);
+        copy = (uint8_t*)malloc(length);
+        if (copy == NULL && length > 0)
+        {
+            errno = ENOMEM;
+            return -1;
+        }
+
+        size_t offset = 0;
+        for (int32_t i = 0; i < messageHeader->IOVectorCount; i++)
+        {
+            size_t count = messageHeader->IOVectors[i].Count;
+            if (count > 0)
+            {
+                memcpy(copy + offset, messageHeader->IOVectors[i].Base, count);
+                offset += count;
+            }
+        }
+
+        data = copy;
+    }
+
+    ssize_t res;
+    while ((res = sendto(socket, data, length, flags, (sockaddr*)messageHeader->SocketAddress, (socklen_t)messageHeader->SocketAddressLen)) < 0 && errno == EINTR);
+
+    int savedErrno = errno;
+    free(copy);
+    errno = savedErrno;
+    return res;
+}
+
+static ssize_t ReceiveMessageHeader(int socket, MessageHeader* messageHeader, int flags)
+{
+    uint8_t* data = messageHeader->IOVectors[0].Base;
+    size_t length = messageHeader->IOVectors[0].Count;
+
+    uint8_t* copy = NULL;
+    if (IsDatagramInSeveralBuffers(socket, messageHeader))
+    {
+        length = GetTotalLength(messageHeader);
+        if (length > UINT16_MAX)
+        {
+            length = UINT16_MAX; // no datagram is larger
+        }
+
+        copy = (uint8_t*)malloc(length);
+        if (copy == NULL && length > 0)
+        {
+            errno = ENOMEM;
+            return -1;
+        }
+
+        data = copy;
+    }
+
+    // The address and its length must be both NULL or both non-NULL (wasi-libc rejects a mix with EINVAL).
+    sockaddr* socketAddress = (sockaddr*)messageHeader->SocketAddress;
+    socklen_t* socketAddressLen = socketAddress != NULL ? (socklen_t*)&(messageHeader->SocketAddressLen) : NULL;
+
+    ssize_t res;
+    while ((res = recvfrom(socket, data, length, flags, socketAddress, socketAddressLen)) < 0 && errno == EINTR);
+
+    int savedErrno = errno;
+    if (copy != NULL && res > 0)
+    {
+        size_t offset = 0;
+        for (int32_t i = 0; i < messageHeader->IOVectorCount && offset < (size_t)res; i++)
+        {
+            size_t count = messageHeader->IOVectors[i].Count;
+            if (count > (size_t)res - offset)
+            {
+                count = (size_t)res - offset;
+            }
+
+            if (count > 0)
+            {
+                memcpy(messageHeader->IOVectors[i].Base, copy + offset, count);
+                offset += count;
+            }
+        }
+    }
+
+    free(copy);
+    errno = savedErrno;
+    return res;
 }
 #endif // CMSG_SPACE
 
@@ -1568,12 +1684,7 @@ int32_t SystemNative_ReceiveMessage(intptr_t socket, MessageHeader* messageHeade
 
     ssize_t res;
 #if !defined(CMSG_SPACE)
-    // we will only use 0th buffer
-    struct iovec* msg_iov = (struct iovec*)messageHeader->IOVectors;
-    // The address and its length must be both NULL or both non-NULL (wasi-libc rejects a mix with EINVAL).
-    sockaddr* socketAddress = (sockaddr*)messageHeader->SocketAddress;
-    socklen_t* socketAddressLen = socketAddress != NULL ? (socklen_t*)&(messageHeader->SocketAddressLen) : NULL;
-    while ((res = recvfrom(fd, msg_iov[0].iov_base, msg_iov[0].iov_len, socketFlags, socketAddress, socketAddressLen)) < 0 && errno == EINTR);
+    res = ReceiveMessageHeader(fd, messageHeader, socketFlags);
 #else // CMSG_SPACE
     struct msghdr header;
     ConvertMessageHeaderToMsghdr(&header, messageHeader, fd);
@@ -1668,9 +1779,7 @@ int32_t SystemNative_SendMessage(intptr_t socket, MessageHeader* messageHeader, 
     while ((res = sendmsg(fd, &header, socketFlags)) < 0 && errno == EINTR);
 #endif
 #else // CMSG_SPACE
-    // we will only use 0th buffer
-    struct iovec* msg_iov = (struct iovec*)messageHeader->IOVectors;
-    while ((res = sendto(fd, msg_iov[0].iov_base, msg_iov[0].iov_len, socketFlags, (sockaddr *)messageHeader->SocketAddress, (socklen_t)messageHeader->SocketAddressLen)) < 0 && errno == EINTR);
+    res = SendMessageHeader(fd, messageHeader, socketFlags);
 #endif // CMSG_SPACE
 
     if (res != -1)

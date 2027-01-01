@@ -348,8 +348,8 @@ namespace System.Net.Sockets.Tests
             Assert.Throws<ArgumentException>("endPoint", () => socket.EndReceiveMessageFrom(iar, ref socketFlags, ref invalidEndPoint, out _));
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
-        public void BeginReceiveMessageFrom_RemoteEpIsReturnedWhenCompletedSynchronously()
+        [Fact]
+        public async Task BeginReceiveMessageFrom_RemoteEpIsReturnedWhenCompletedSynchronously()
         {
             EndPoint anyEp = new IPEndPoint(IPAddress.Any, 0);
             EndPoint remoteEp = anyEp;
@@ -358,7 +358,7 @@ namespace System.Net.Sockets.Tests
             using Socket sender = CreateSocket();
             sender.BindToAnonymousPort(IPAddress.Loopback);
 
-            sender.SendTo(new byte[1], receiver.LocalEndPoint);
+            await sender.SendToAsync(new byte[1], receiver.LocalEndPoint);
 
             IAsyncResult iar = receiver.BeginReceiveMessageFrom(new byte[1], 0, 1, SocketFlags.None, ref remoteEp, null, null);
             if (iar.CompletedSynchronously)
@@ -415,17 +415,16 @@ namespace System.Net.Sockets.Tests
             Assert.Throws<ArgumentNullException>(() => socket.ReceiveMessageFromAsync(null));
         }
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Theory]
         [InlineData(false, 0)]
         [InlineData(false, 1)]
         [InlineData(false, 2)]
         [InlineData(true, 0)]
         [InlineData(true, 1)]
         [InlineData(true, 2)]
-        public void ReceiveSentMessages_ReuseEventArgs_Success(bool ipv4, int bufferMode)
+        public async Task ReceiveSentMessages_ReuseEventArgs_Success(bool ipv4, int bufferMode)
         {
             const int DatagramsToSend = 5;
-            const int TimeoutMs = 30_000;
 
             AddressFamily family;
             IPAddress loopback, any;
@@ -448,8 +447,8 @@ namespace System.Net.Sockets.Tests
             using var receiver = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
             using var sender = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
             using var saea = new SocketAsyncEventArgs();
-            var completed = new ManualResetEventSlim();
-            saea.Completed += delegate { completed.Set(); };
+            TaskCompletionSource completed = null;
+            saea.Completed += delegate { completed.SetResult(); };
 
             int port = receiver.BindToAnonymousPort(loopback);
             receiver.SetSocketOption(level, SocketOptionName.PacketInformation, true);
@@ -483,10 +482,10 @@ namespace System.Net.Sockets.Tests
                         break;
                 }
 
+                completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool pending = receiver.ReceiveMessageFromAsync(saea);
-                sender.SendTo(sendBuffer, new IPEndPoint(loopback, port));
-                if (pending) Assert.True(completed.Wait(TimeoutMs), "Expected operation to complete within timeout");
-                completed.Reset();
+                await sender.SendToAsync(sendBuffer, new IPEndPoint(loopback, port));
+                if (pending) await completed.Task.WaitAsync(TestSettings.PassingTestTimeout);
 
                 Assert.Equal(1024, saea.BytesTransferred);
                 AssertExtensions.SequenceEqual(sendBuffer, receiveBuffer);

@@ -117,7 +117,7 @@ namespace System.Net.Sockets.Tests
         [MemberData(nameof(Loopbacks))]
         public Task IncludeFile_Success_LargeFile(IPAddress listenAt) => IncludeFile_Success(listenAt, true, 12_345_678);
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Theory]
         [MemberData(nameof(SendFile_MemberData))]
         public async Task IncludeFile_Success(IPAddress listenAt, bool sendPreAndPostBuffers, int bytesToSend)
         {
@@ -149,7 +149,7 @@ namespace System.Net.Sockets.Tests
                         var recvBuffer = new byte[256];
                         while (true)
                         {
-                            int received = remote.Receive(recvBuffer, 0, recvBuffer.Length, SocketFlags.None);
+                            int received = await remote.ReceiveAsync(recvBuffer, SocketFlags.None);
                             if (received == 0)
                             {
                                 break;
