@@ -493,7 +493,8 @@ namespace System.Net.Sockets.Tests
                     using (var client1 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
                     {
                         Task connect1 = client1.ConnectAsync(listenerSocket.LocalEndPoint);
-                        using (Socket server1 = await listenerSocket.AcceptAsync())
+                        // On Windows, the copy can't be used for asynchronous operations.
+                        using (Socket server1 = PlatformDetection.IsMultithreadingSupported ? listenerSocket.Accept() : await listenerSocket.AcceptAsync())
                         {
                             await connect1;
                             await server1.SendAsync(new byte[] { 42 });
