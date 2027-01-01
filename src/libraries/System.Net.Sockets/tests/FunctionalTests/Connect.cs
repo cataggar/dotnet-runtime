@@ -370,7 +370,10 @@ namespace System.Net.Sockets.Tests
             listeningSocket.Listen();
             _ = listeningSocket.AcceptAsync();
 
-            using Socket c = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            // Without DualMode, the socket needs the family of the first address, because an exposed handle isn't replaced.
+            using Socket c = PlatformDetection.IsWasi
+                ? new Socket(addresses[0].AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                : new Socket(SocketType.Stream, ProtocolType.Tcp);
 
             _ = c.SafeHandle; // Expose the handle.
 
@@ -378,6 +381,33 @@ namespace System.Net.Sockets.Tests
                 async() => await (dnsConnect ? ConnectAsync(c, new DnsEndPoint("localhost", port)) : MultiConnectAsync(c, addresses, port)));
             Assert.True(ex.SocketErrorCode is SocketError.ConnectionRefused
                 or SocketError.TimedOut); // Some Mac OS 12 machines produce SocketError.TimedOut here.
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task MultiConnect_AddressOfOtherFamily_Success(bool failFirst)
+        {
+            // The synchronous overload needs DualMode for this, which OpenBSD doesn't have.
+            if (!SupportsMultiConnect || !Socket.OSSupportsIPv6 || (UsesSync && PlatformDetection.IsOpenBSD))
+            {
+                return;
+            }
+
+            using PortBlocker portBlocker = new PortBlocker(() =>
+            {
+                Socket s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                s.BindToAnonymousPort(IPAddress.Loopback);
+                return s;
+            });
+            portBlocker.MainSocket.Listen();
+
+            using Socket client = new Socket(SocketType.Stream, ProtocolType.Tcp);
+            Assert.Equal(AddressFamily.InterNetworkV6, client.AddressFamily);
+
+            IPAddress[] addresses = failFirst ? [IPAddress.IPv6Loopback, IPAddress.Loopback] : [IPAddress.Loopback];
+            await MultiConnectAsync(client, addresses, portBlocker.Port);
+            Assert.True(client.Connected);
         }
 
         [PlatformSpecific(TestPlatforms.AnyUnix)]
@@ -596,6 +626,35 @@ namespace System.Net.Sockets.Tests
 
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await client.ConnectAsync(new IPAddress[] { IPAddress.Parse("1.2.3.4"), IPAddress.Parse("1.2.3.5") }, 1, cts.Token));
             }
+        }
+
+        [Fact]
+        public async Task ConnectMultiAddressAndPort_PrecanceledWithOtherFamily_KeepsSocket()
+        {
+            using var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+
+            Exception ex = await Record.ExceptionAsync(async () => await client.ConnectAsync(new IPAddress[] { IPAddress.IPv6Loopback }, 1, new CancellationToken(canceled: true)));
+            Assert.True(ex is OperationCanceledException or NotSupportedException, ex?.ToString());
+            Assert.Equal(AddressFamily.InterNetwork, client.AddressFamily);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ConnectMultiAddressAndPort_OtherFamily_KeepsExposedOrBoundHandle(bool bind)
+        {
+            using var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            if (bind)
+            {
+                client.BindToAnonymousPort(IPAddress.Loopback);
+            }
+            EndPoint localEndPoint = client.LocalEndPoint;
+            SafeSocketHandle handle = bind ? null : client.SafeHandle;
+
+            await Assert.ThrowsAsync<NotSupportedException>(async () => await client.ConnectAsync(new IPAddress[] { IPAddress.IPv6Loopback }, 1, CancellationToken.None));
+            Assert.Equal(AddressFamily.InterNetwork, client.AddressFamily);
+            Assert.Equal(localEndPoint, client.LocalEndPoint);
+            Assert.False(handle?.IsClosed ?? false);
         }
 
         [Fact]
