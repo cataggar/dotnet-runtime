@@ -75,7 +75,7 @@ namespace System.Net.Sockets.Tests
                 using (Socket server = await acceptTask)
                 {
                     server.Blocking = false;
-                    if (!OperatingSystem.IsWasi()) Assert.Throws<IOException>(() => new NetworkStream(server));
+                    if (PlatformDetection.IsMultithreadingSupported) Assert.Throws<IOException>(() => new NetworkStream(server));
                 }
             }
         }
@@ -332,11 +332,11 @@ namespace System.Net.Sockets.Tests
 
                 serverSocket.Dispose();
 
-                if (!OperatingSystem.IsWasi()) ExpectIOException(() => server.Read(new byte[1], 0, 1));
-                if (!OperatingSystem.IsWasi()) ExpectIOException(() => server.Write(new byte[1], 0, 1));
+                if (PlatformDetection.IsMultithreadingSupported) ExpectIOException(() => server.Read(new byte[1], 0, 1));
+                if (PlatformDetection.IsMultithreadingSupported) ExpectIOException(() => server.Write(new byte[1], 0, 1));
 
-                if (!OperatingSystem.IsWasi()) ExpectIOException(() => server.Read((Span<byte>)new byte[1]));
-                if (!OperatingSystem.IsWasi()) ExpectIOException(() => server.Write((ReadOnlySpan<byte>)new byte[1]));
+                if (PlatformDetection.IsMultithreadingSupported) ExpectIOException(() => server.Read((Span<byte>)new byte[1]));
+                if (PlatformDetection.IsMultithreadingSupported) ExpectIOException(() => server.Write((ReadOnlySpan<byte>)new byte[1]));
 
                 ExpectIOException(() => server.BeginRead(new byte[1], 0, 1, null, null));
                 ExpectIOException(() => server.BeginWrite(new byte[1], 0, 1, null, null));

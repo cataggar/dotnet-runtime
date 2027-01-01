@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.DotNet.XUnitExtensions;
 using Xunit;
 
 namespace System.Net.Sockets.Tests
@@ -295,7 +296,7 @@ namespace System.Net.Sockets.Tests
             }
         }
 
-        [Theory]
+        [ConditionalTheory]
         [InlineData(false, 0)]
         [InlineData(true, 0)]
         [InlineData(false, 1)]
@@ -304,6 +305,11 @@ namespace System.Net.Sockets.Tests
         [InlineData(true, 2)]
         public async Task SocketAsyncEventArgs_ExecutionContextFlowsAcrossSendAsyncOperation(bool suppressContext, int sendMode)
         {
+            if (PlatformDetection.IsWasi && suppressContext && sendMode == 2)
+            {
+                throw new SkipTestException("WASI sends all data at once, so SendPacketsAsync completes synchronously");
+            }
+
             using (var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
             using (var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
             using (var saea = new SocketAsyncEventArgs())

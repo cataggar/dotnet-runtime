@@ -943,11 +943,12 @@ static void ConvertMessageHeaderToMsghdr(struct msghdr* header, const MessageHea
     header->msg_flags = 0;
 }
 #else // CMSG_SPACE
-// There is no sendmsg and recvmsg here. For a stream socket, it is enough to use the first buffer, because the caller
-// continues with the others. A datagram has to be sent or received in one call, so several buffers need a copy of the data.
-static bool IsDatagramInSeveralBuffers(int socket, const MessageHeader* messageHeader)
+// There is no sendmsg and recvmsg here, so several buffers need a copy of the data. A datagram has to be sent or received in
+// one call. The caller continues a stream that is only sent or received in part, so a large first buffer is enough for it.
+static bool NeedsCopy(int socket, const MessageHeader* messageHeader, bool* isStream)
 {
-    return messageHeader->IOVectorCount > 1 && !IsStreamSocket(socket);
+    *isStream = messageHeader->IOVectorCount > 1 && IsStreamSocket(socket);
+    return messageHeader->IOVectorCount > 1 && (!*isStream || messageHeader->IOVectors[0].Count < UINT16_MAX);
 }
 
 static size_t GetTotalLength(const MessageHeader* messageHeader)
@@ -970,9 +971,15 @@ static ssize_t SendMessageHeader(int socket, const MessageHeader* messageHeader,
     size_t length = messageHeader->IOVectors[0].Count;
 
     uint8_t* copy = NULL;
-    if (IsDatagramInSeveralBuffers(socket, messageHeader))
+    bool isStream;
+    if (NeedsCopy(socket, messageHeader, &isStream))
     {
         length = GetTotalLength(messageHeader);
+        if (isStream && length > UINT16_MAX)
+        {
+            length = UINT16_MAX;
+        }
+
         copy = (uint8_t*)malloc(length);
         if (copy == NULL && length > 0)
         {
@@ -981,9 +988,14 @@ static ssize_t SendMessageHeader(int socket, const MessageHeader* messageHeader,
         }
 
         size_t offset = 0;
-        for (int32_t i = 0; i < messageHeader->IOVectorCount; i++)
+        for (int32_t i = 0; i < messageHeader->IOVectorCount && offset < length; i++)
         {
             size_t count = messageHeader->IOVectors[i].Count;
+            if (count > length - offset)
+            {
+                count = length - offset;
+            }
+
             if (count > 0)
             {
                 memcpy(copy + offset, messageHeader->IOVectors[i].Base, count);
@@ -1009,7 +1021,8 @@ static ssize_t ReceiveMessageHeader(int socket, MessageHeader* messageHeader, in
     size_t length = messageHeader->IOVectors[0].Count;
 
     uint8_t* copy = NULL;
-    if (IsDatagramInSeveralBuffers(socket, messageHeader))
+    bool isStream;
+    if (NeedsCopy(socket, messageHeader, &isStream))
     {
         length = GetTotalLength(messageHeader);
         if (length > UINT16_MAX)

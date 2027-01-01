@@ -323,6 +323,7 @@ namespace System.Net.Sockets.Tests
         [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
         [InlineData(false)]
         [InlineData(true)]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support Broadcast")]
         public void EnableBroadcast_ExplicitlyDisabled_NotAutoEnabled(bool setTrueFirst)
         {
             using (var udpClient = new UdpClient())

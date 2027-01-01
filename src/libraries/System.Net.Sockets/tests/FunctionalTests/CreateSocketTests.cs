@@ -373,8 +373,8 @@ namespace System.Net.Sockets.Tests
             }
             Assert.Equal(expectedProtocolType, copy.ProtocolType);
 
-            if (!OperatingSystem.IsWasi()) Assert.True(orig.Blocking);
-            if (!OperatingSystem.IsWasi()) Assert.True(copy.Blocking);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.True(orig.Blocking);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.True(copy.Blocking);
 
             if (orig.AddressFamily == copy.AddressFamily)
             {
@@ -395,9 +395,9 @@ namespace System.Net.Sockets.Tests
             }
             Assert.Equal(orig.Handle, copy.Handle);
             Assert.Equal(orig.ReceiveBufferSize, copy.ReceiveBufferSize);
-            if (!OperatingSystem.IsWasi()) Assert.Equal(orig.ReceiveTimeout, copy.ReceiveTimeout);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.Equal(orig.ReceiveTimeout, copy.ReceiveTimeout);
             Assert.Equal(orig.SendBufferSize, copy.SendBufferSize);
-            if (!OperatingSystem.IsWasi()) Assert.Equal(orig.SendTimeout, copy.SendTimeout);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.Equal(orig.SendTimeout, copy.SendTimeout);
 #pragma warning disable 0618
             Assert.Equal(orig.UseOnlyOverlappedIO, copy.UseOnlyOverlappedIO);
 #pragma warning restore 0618
@@ -430,8 +430,8 @@ namespace System.Net.Sockets.Tests
             // Validating accessing other properties
             if (!OperatingSystem.IsWasi()) // https://github.com/WebAssembly/wasi-libc/issues/538
                 Assert.Equal(orig.Available, client.Available);
-            if (!OperatingSystem.IsWasi()) Assert.True(orig.Blocking);
-            if (!OperatingSystem.IsWasi()) Assert.True(client.Blocking);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.True(orig.Blocking);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.True(client.Blocking);
             AssertEqualOrSameException(() => orig.DontFragment, () => client.DontFragment);
             AssertEqualOrSameException(() => orig.EnableBroadcast, () => client.EnableBroadcast);
             Assert.Equal(orig.ExclusiveAddressUse, client.ExclusiveAddressUse);
@@ -442,15 +442,15 @@ namespace System.Net.Sockets.Tests
             if (!OperatingSystem.IsWasi()) AssertEqualOrSameException(() => orig.MulticastLoopback, () => client.MulticastLoopback);
             Assert.Equal(orig.NoDelay, client.NoDelay);
             Assert.Equal(orig.ReceiveBufferSize, client.ReceiveBufferSize);
-            if (!OperatingSystem.IsWasi()) Assert.Equal(orig.ReceiveTimeout, client.ReceiveTimeout);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.Equal(orig.ReceiveTimeout, client.ReceiveTimeout);
             Assert.Equal(orig.SendBufferSize, client.SendBufferSize);
-            if (!OperatingSystem.IsWasi()) Assert.Equal(orig.SendTimeout, client.SendTimeout);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.Equal(orig.SendTimeout, client.SendTimeout);
             Assert.Equal(orig.Ttl, client.Ttl);
 
             // Validate setting various properties on the new instance and seeing them roundtrip back to the original.
-            if (!OperatingSystem.IsWasi()) // https://github.com/WebAssembly/wasi-libc/issues/539
+            if (PlatformDetection.IsMultithreadingSupported)
                 client.ReceiveTimeout = 42;
-            if (!OperatingSystem.IsWasi()) Assert.Equal(client.ReceiveTimeout, orig.ReceiveTimeout);
+            if (PlatformDetection.IsMultithreadingSupported) Assert.Equal(client.ReceiveTimeout, orig.ReceiveTimeout);
 
             // Validate sending and receiving
             Assert.Equal(1, await client.SendAsync(new byte[1] { 42 }, SocketFlags.None));
@@ -751,7 +751,7 @@ namespace System.Net.Sockets.Tests
         [InlineData(true)]
         [InlineData(false)]
         [PlatformSpecific(TestPlatforms.AnyUnix)] // Windows has no API to query the blocking state of a socket and assumes true.
-        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support Socket.Blocking")]
+        [SkipOnPlatform(TestPlatforms.Wasi, "WASI sockets are always non-blocking")]
         public void Ctor_SafeHandle_BlockingMatchesHandle(bool blocking)
         {
             using var orig = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
