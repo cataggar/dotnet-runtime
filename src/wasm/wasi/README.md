@@ -120,8 +120,9 @@ wasmtime run -W exceptions=y,component-model-threading=y -S p3,http,max-fibers=1
 - Wasmtime ends an app that has more threads than `max-fibers`. By default, Wasmtime 51 only has room for about 60.
 - The host switches to another thread when one blocks or yields. The interpreter also yields in loops, so a loop that waits
   for another thread doesn't block the app. Native code has to yield itself.
-- `wasi:cli/run` doesn't return to the host while `Main` waits, and an app can't export other functions. The C library
-  doesn't give them a stack and thread-local storage of their own, which they need while other threads exist.
+- Other exports than `wasi:cli/run`, such as those of HTTP servers, need wazig v1.0.0-beta.6 or later. All exports run on
+  the main thread, one at a time. If one of them blocks, the host can't call another one until it has returned. So use
+  `async` methods there, or move the blocking calls to the thread pool.
 - ReadyToRun isn't supported.
 
 For more detailed WASI build and configuration guidance, see the [WASI build documentation](../../../docs/workflow/building/libraries/webassembly-instructions.md).

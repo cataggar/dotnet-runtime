@@ -288,14 +288,5 @@ namespace System.Threading
                 }
             }
         }
-
-        // An export of a component runs on a thread of the host, which needs its own stack and thread-local storage before it
-        // can run any code. The C library doesn't provide them yet, so Main keeps its thread while it waits, and a component
-        // can't have other asynchronous exports.
-        internal static bool TryContinueMainFromHost(Task task) => false;
-
-        internal static int StartExport(Task resultTask, Action? returnResult, Task completionTask) => throw new PlatformNotSupportedException();
-
-        internal static int ContinueExport(int eventCode, int waitable, uint payload) => throw new PlatformNotSupportedException();
     }
 }
