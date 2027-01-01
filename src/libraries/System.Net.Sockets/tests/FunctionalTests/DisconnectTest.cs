@@ -13,7 +13,7 @@ namespace System.Net.Sockets.Tests
     {
         protected Disconnect(ITestOutputHelper output) : base(output) { }
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))] // async SocketTestServer requires threads
+        [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public async Task Disconnect_Success(bool reuseSocket)
@@ -50,7 +50,7 @@ namespace System.Net.Sockets.Tests
             }
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Fact]
         public async Task DisconnectAndReuse_SameHost_Succeeds()
         {
             // After DisconnectAsync(reuseSocket: true), reconnecting to the same
@@ -90,17 +90,17 @@ namespace System.Net.Sockets.Tests
             int totalReceived = 0;
 
             // Read with a short timeout to ensure no extra data arrives.
-            server2.ReceiveTimeout = 1000;
+            using var timeout = new CancellationTokenSource(1000);
             try
             {
                 while (true)
                 {
-                    int n = server2.Receive(serverRecvBuf, totalReceived, serverRecvBuf.Length - totalReceived, SocketFlags.None);
+                    int n = await server2.ReceiveAsync(serverRecvBuf.AsMemory(totalReceived), SocketFlags.None, timeout.Token);
                     if (n == 0) break;
                     totalReceived += n;
                 }
             }
-            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
+            catch (OperationCanceledException)
             {
                 // Expected: timeout means no more data.
             }
@@ -192,7 +192,7 @@ namespace System.Net.Sockets.Tests
     {
         public Disconnect_CancellableTask(ITestOutputHelper output) : base(output) { }
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))] // async SocketTestServer requires threads
+        [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public async Task Disconnect_Precanceled_ThrowsOperationCanceledException(bool reuseSocket)

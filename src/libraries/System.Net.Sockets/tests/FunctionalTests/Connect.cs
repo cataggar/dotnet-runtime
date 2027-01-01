@@ -46,7 +46,7 @@ namespace System.Net.Sockets.Tests
             Assert.True(client.Connected);
         }
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))] // async SocketTestServer requires threads
+        [Theory]
         [MemberData(nameof(Loopbacks))]
         public async Task Connect_Dns_Success(IPAddress listenAt)
         {
@@ -86,7 +86,7 @@ namespace System.Net.Sockets.Tests
             }
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))] // async SocketTestServer requires threads
+        [Fact]
         public async Task Connect_OnConnectedSocket_Fails()
         {
             int port;
@@ -504,7 +504,7 @@ namespace System.Net.Sockets.Tests
     {
         public ConnectEap(ITestOutputHelper output) : base(output) {}
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public async Task ConnectAsync_WithData_DataReceived(bool useArrayApi)
@@ -529,7 +529,7 @@ namespace System.Net.Sockets.Tests
 
             byte[] buffer = new byte[] { 0, 1, 2, 3, 4, 5, 6, 7 };
             
-            var mre = new ManualResetEventSlim(false);
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var saea = new SocketAsyncEventArgs();
             saea.RemoteEndPoint = serverEp;
 
@@ -543,11 +543,11 @@ namespace System.Net.Sockets.Tests
                 saea.SetBuffer(buffer.AsMemory(2, 4));
             }
             
-            saea.Completed += (_, __) => mre.Set();
+            saea.Completed += (_, __) => connected.SetResult();
 
             if (client.ConnectAsync(saea))
             {
-                Assert.True(mre.Wait(TestSettings.PassingTestTimeout), "Timed out while waiting for connection");
+                await connected.Task.WaitAsync(TestSettings.PassingTestTimeout);
             }
 
             Assert.Equal(SocketError.Success, saea.SocketError);

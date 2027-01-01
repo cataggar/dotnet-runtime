@@ -464,7 +464,7 @@ namespace System.Net.Sockets.Tests
             Assert.Equal(42, buffer[0]);
         }
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/52124", TestPlatforms.iOS | TestPlatforms.tvOS | TestPlatforms.MacCatalyst)]
@@ -479,7 +479,7 @@ namespace System.Net.Sockets.Tests
                 using var listenerCopy = new Socket(shareSafeHandle ? listener.SafeHandle : new SafeSocketHandle(listener.Handle, ownsHandle: false));
                 Assert.False(listenerCopy.Connected);
                 // This will throw if _isListening is set internally. (before reaching any real code)
-                Assert.Throws<InvalidOperationException>(() => listenerCopy.Connect(new IPEndPoint(IPAddress.Loopback, 0)));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => listenerCopy.ConnectAsync(new IPEndPoint(IPAddress.Loopback, 0)));
 
                 Assert.Equal(listener.AddressFamily, listenerCopy.AddressFamily);
                 Assert.Equal(listener.Handle, listenerCopy.Handle);
@@ -493,11 +493,11 @@ namespace System.Net.Sockets.Tests
                     using (var client1 = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
                     {
                         Task connect1 = client1.ConnectAsync(listenerSocket.LocalEndPoint);
-                        using (Socket server1 = listenerSocket.Accept())
+                        using (Socket server1 = await listenerSocket.AcceptAsync())
                         {
                             await connect1;
-                            server1.Send(new byte[] { 42 });
-                            Assert.Equal(1, client1.Receive(new byte[1]));
+                            await server1.SendAsync(new byte[] { 42 });
+                            Assert.Equal(1, await client1.ReceiveAsync(new byte[1]));
                         }
                     }
                 }
