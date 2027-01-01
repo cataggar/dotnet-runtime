@@ -86,7 +86,9 @@ The After the `AssemblyLoadContext` unload is initiated and the managed `LoaderA
 #### FixedAddressValueTypeAttribute for fields in collectible types
 The fields with `FixedAddressValueTypeAttribute` are always pinned, so their address in memory never changes. Historically for non-collectible types, these fields are held pinned by a pinned `GCHandle`. But we could not use that for collectible types, since the `MethodTable` whose pointer is stored in the respective boxed instance of the value type would prevent the managed `LoaderAllocator` from being collected.
 
-Since .NET 9, we always allocate these fields in the Pinned Object Heap. That way, they are pinned without being held by a handle, and are able to be collected.
+Since .NET 9, we allocate these fields in the Pinned Object Heap. That way, they are pinned without being held by a handle, and are able to be collected.
+
+There is an exception on 32-bit platforms where 64-bit integers and floating-point numbers need 8-byte alignment. The Pinned Object Heap can't align the value in a box of a type that needs it, because a 4-byte header precedes the value. Such a box is in the regular heap and has a pinned handle, which is destroyed with the `LoaderAllocator`. If the value type itself is collectible, or contains references to instances of collectible types, the handle prevents the unloading.
 ## AssemblyLoadContext unloading process
 For better understanding of the unloading process, it is important to understand relations between several components that play role in the lifetime management. The picture below shows these components and the ways they reference each other.
 The green marked relations and blocks are the new ones that were added to enable unloadable `AssemblyLoadContext`. The black ones were already present before.

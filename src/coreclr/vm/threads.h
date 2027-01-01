@@ -3267,6 +3267,10 @@ public:
     PTR_ThreadLocalData m_ThreadLocalDataPtr;
     int32_t cLoaderHandles = 0;
     PTR_LOADERHANDLE pLoaderHandles = 0;
+#ifdef FEATURE_64BIT_ALIGNMENT
+    // Pin the boxes of thread statics until the thread exits. See MethodTable::AllocateStaticBox.
+    SList<SListElem<OBJECTHANDLE>> m_threadStaticPinningHandles;
+#endif // FEATURE_64BIT_ALIGNMENT
     SpinLock m_TlsSpinLock;
     PTR_ThreadLocalData GetThreadLocalDataPtr() { LIMITED_METHOD_DAC_CONTRACT; return m_ThreadLocalDataPtr; }
 #endif // FEATURE_MULTITHREADING

@@ -3494,13 +3494,20 @@ void MethodTable::AllocateRegularStaticBox(FieldDesc* pField, Object** boxedStat
 
     LOG((LF_CLASSLOADER, LL_INFO10000, "\tInstantiating static of type %s\n", pFieldMT->GetDebugClassName()));
     const bool canBeFrozen = !pFieldMT->ContainsGCPointers() && !Collectible();
-    OBJECTREF obj = AllocateStaticBox(pFieldMT, hasFixedAddr, canBeFrozen);
+    PinningHandleHolder pinningHandle;
+    OBJECTREF obj = AllocateStaticBox(pFieldMT, hasFixedAddr, &pinningHandle, canBeFrozen);
     SetObjectReference((OBJECTREF*)(boxedStaticHandle), obj);
+    if (pinningHandle != NULL)
+    {
+        // This does nothing if the type can't be unloaded, and the box stays pinned.
+        GetLoaderAllocator()->RegisterHandleForCleanup(pinningHandle);
+        pinningHandle.Detach();
+    }
     GCPROTECT_END();
 }
 
 //==========================================================================================
-OBJECTREF MethodTable::AllocateStaticBox(MethodTable* pFieldMT, BOOL fPinned, bool canBeFrozen)
+OBJECTREF MethodTable::AllocateStaticBox(MethodTable* pFieldMT, BOOL fPinned, OBJECTHANDLE* pPinningHandle, bool canBeFrozen)
 {
     CONTRACTL
     {
@@ -3511,6 +3518,8 @@ OBJECTREF MethodTable::AllocateStaticBox(MethodTable* pFieldMT, BOOL fPinned, bo
     CONTRACTL_END
 
     _ASSERTE(pFieldMT->IsValueType());
+
+    *pPinningHandle = NULL;
 
     // Activate any dependent modules if necessary
     pFieldMT->EnsureInstanceActive();
@@ -3528,6 +3537,17 @@ OBJECTREF MethodTable::AllocateStaticBox(MethodTable* pFieldMT, BOOL fPinned, bo
             return obj;
         }
     }
+
+#ifdef FEATURE_64BIT_ALIGNMENT
+    if (fPinned && pFieldMT->RequiresAlign8())
+    {
+        // All objects in the pinned object heap start at a multiple of 8. The value in a box follows a 4-byte header,
+        // so it would not be aligned there.
+        obj = AllocateObject(pFieldMT);
+        *pPinningHandle = GetAppDomain()->CreatePinningHandle(obj);
+        return obj;
+    }
+#endif // FEATURE_64BIT_ALIGNMENT
 
     obj = AllocateObject(pFieldMT, fPinned ? GC_ALLOC_PINNED_OBJECT_HEAP : GC_ALLOC_NO_FLAGS);
 
