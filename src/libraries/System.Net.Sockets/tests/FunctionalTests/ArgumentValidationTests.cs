@@ -121,12 +121,14 @@ namespace System.Net.Sockets.Tests
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support DontFragment")]
         public void DontFragment_IPv6_Throws_NotSupported()
         {
             Assert.Throws<NotSupportedException>(() => GetSocket(AddressFamily.InterNetworkV6).DontFragment);
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support DontFragment")]
         public void SetDontFragment_Throws_NotSupported()
         {
             Assert.Throws<NotSupportedException>(() =>
@@ -698,6 +700,10 @@ namespace System.Net.Sockets.Tests
                 {
                     throw new SkipTestException("Skip on Qemu due to [ActiveIssue(https://github.com/dotnet/runtime/issues/104542)]");
                 }
+                if (PlatformDetection.IsWasi && invalidatingAction == 1)
+                {
+                    throw new SkipTestException("WASI doesn't support this socket option");
+                }
 
                 switch (invalidatingAction)
                 {
@@ -735,6 +741,10 @@ namespace System.Net.Sockets.Tests
                 if (PlatformDetection.IsQemuLinux && invalidatingAction == 1)
                 {
                     throw new SkipTestException("Skip on Qemu due to [ActiveIssue(https://github.com/dotnet/runtime/issues/104542)]");
+                }
+                if (PlatformDetection.IsWasi && invalidatingAction == 1)
+                {
+                    throw new SkipTestException("WASI doesn't support this socket option");
                 }
 
                 switch (invalidatingAction)

@@ -35,6 +35,22 @@ namespace System.Net.Http
             static extern Task CallRegisterWasiPollableHandle(Thread t, int handle, bool ownsPollable, CancellationToken cancellationToken);
         }
 
+        /// <summary>Gets the URI of the request, or throws if it's not an absolute HTTP or HTTPS URI.</summary>
+        public static Uri GetRequestUri(HttpRequestMessage request)
+        {
+            if (request.RequestUri is not { IsAbsoluteUri: true } requestUri)
+            {
+                throw new InvalidOperationException(SR.net_http_client_invalid_requesturi);
+            }
+
+            if (!string.Equals(requestUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && !string.Equals(requestUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new NotSupportedException(SR.Format(SR.net_http_unsupported_requesturi_scheme, requestUri.Scheme));
+            }
+
+            return requestUri;
+        }
+
         public static Method ConvertMethod(HttpMethod requestMethod)
         {
             Method method;
@@ -117,6 +133,19 @@ namespace System.Net.Http
 
         public static Fields ConvertRequestHeaders(HttpRequestMessage request)
         {
+            try
+            {
+                return Fields.FromList(GetRequestHeaders(request));
+            }
+            catch (WitException e)
+            {
+                var error = HeaderErrorToString(((HeaderError)e.Value).Tag);
+                throw new HttpRequestException($"Header validation error: {error}");
+            }
+        }
+
+        public static List<(string, byte[])> GetRequestHeaders(HttpRequestMessage request)
+        {
             // wasi:http doesn't allow setting Transfer-Encoding; the host uses chunked encoding for a body without Content-Length.
             bool chunked = request.Headers.TransferEncodingChunked == true;
             if (chunked && request.Content is null)
@@ -159,15 +188,8 @@ namespace System.Net.Http
                     }
                 }
             }
-            try
-            {
-                return Fields.FromList(headers);
-            }
-            catch (WitException e)
-            {
-                var error = HeaderErrorToString((HeaderError)e.Value);
-                throw new HttpRequestException($"Header validation error: {error}");
-            }
+
+            return headers;
         }
 
         private static bool IsOnlyChunked(IEnumerable<string> values)
@@ -183,9 +205,9 @@ namespace System.Net.Http
             return true;
         }
 
-        private static string HeaderErrorToString(HeaderError error)
+        public static string HeaderErrorToString(byte errorTag)
         {
-            switch (error.Tag)
+            switch (errorTag)
             {
                 case HeaderError.Tags.InvalidSyntax:
                     return "INVALID_SYNTAX";
@@ -194,7 +216,7 @@ namespace System.Net.Http
                 case HeaderError.Tags.Immutable:
                     return "IMMUTABLE";
                 default:
-                    return $"{error.Tag}";
+                    return $"{errorTag}";
             }
         }
 
@@ -203,15 +225,19 @@ namespace System.Net.Http
             using var headers = incomingResponse.Headers();
             foreach ((var key, var value) in headers.Entries())
             {
-                var valueString = Encoding.UTF8.GetString(value);
-                if (IsContentHeader(key))
-                {
-                    response.Content.Headers.Add(key, valueString);
-                }
-                else
-                {
-                    response.Headers.Add(key, valueString);
-                }
+                AddResponseHeader(response, key, Encoding.UTF8.GetString(value));
+            }
+        }
+
+        public static void AddResponseHeader(HttpResponseMessage response, string name, string value)
+        {
+            if (IsContentHeader(name))
+            {
+                response.Content.Headers.Add(name, value);
+            }
+            else
+            {
+                response.Headers.Add(name, value);
             }
         }
 
@@ -220,10 +246,12 @@ namespace System.Net.Http
             return HeaderDescriptor.TryGet(headerName, out HeaderDescriptor descriptor) && (descriptor.HeaderType & HttpHeaderType.Content) != 0;
         }
 
-        public static string ErrorCodeToString(ErrorCode code)
+        // TODO: include payload data in result where applicable
+        public static string ErrorCodeToString(ErrorCode code) => ErrorCodeToString(code.Tag);
+
+        public static string ErrorCodeToString(byte errorTag)
         {
-            // TODO: include payload data in result where applicable
-            switch (code.Tag)
+            switch (errorTag)
             {
                 case ErrorCode.Tags.DnsTimeout:
                     return "DNS_TIMEOUT";
@@ -343,7 +371,7 @@ namespace System.Net.Http
                     return "INTERNAL_ERROR";
 
                 default:
-                    return $"{code.Tag}";
+                    return $"{errorTag}";
             }
         }
     }

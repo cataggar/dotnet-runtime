@@ -266,6 +266,8 @@
       <_CoreRunWasiRelinkSignature Include="HostNativeDir=$(WasiCoreCLRHostNativeDir)" />
       <_CoreRunWasiRelinkSignature Include="RuntimeNativeDir=$(WasiCoreCLRNativeRuntimeDir)" />
       <_CoreRunWasiRelinkSignature Include="Sysroot=$(_WasiSysroot)" />
+      <_CoreRunWasiRelinkSignature Include="WasiVersion=$(WasiVersion)" />
+      <_CoreRunWasiRelinkSignature Include="Linker=$(WasiLinkerPath)" />
       <_CoreRunWasiRelinkSignature Include="Optimization=$(_WasiRelinkOptFlag)" />
       <_CoreRunWasiRelinkSignature Include="LinkResponseFile=$(_WasiRelinkLinkRsp)" />
       <_CoreRunWasiRelinkSignature Include="@(NetCoreAppComponentType->'ComponentType=%(Identity)')" />

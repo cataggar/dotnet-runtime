@@ -18,6 +18,11 @@ typedef int32_t HRESULT;
 
 #include "dn-stdio.h"
 
+#ifdef TARGET_WASMARCH
+#include <dn-u16.h>
+#include <minipal/utf8.h>
+#endif // TARGET_WASMARCH
+
 int32_t VMToOSInterface::GetLastMemoryMappingError()
 {
     return HRESULTFromErr(errno);
@@ -25,6 +30,29 @@ int32_t VMToOSInterface::GetLastMemoryMappingError()
 
 VMToOSInterface::MemoryMapHandle VMToOSInterface::OpenFile(const char16_t* path, bool /* executable */)
 {
+#ifdef TARGET_WASMARCH
+    // Open directly rather than duplicating an fopen descriptor: libcs built on
+    // wasi_snapshot_preview1 have no dup/F_DUPFD primitive.
+    size_t pathLen = u16_strlen((const WCHAR*)path);
+    size_t pathU8Len = minipal_get_length_utf16_to_utf8((CHAR16_T*)path, pathLen, 0);
+    char* pathU8 = new char[pathU8Len + 1];
+    size_t converted = minipal_convert_utf16_to_utf8((CHAR16_T*)path, pathLen, pathU8, pathU8Len, 0);
+    pathU8[converted] = '\0';
+
+    int descriptor;
+    do
+    {
+        descriptor = open(pathU8, O_RDONLY | O_CLOEXEC);
+    } while (descriptor < 0 && errno == EINTR);
+    int error = errno;
+    delete[] pathU8;
+
+    if (descriptor < 0)
+    {
+        errno = error;
+        return InvalidFileHandle;
+    }
+#else
     FILE* stream;
     int error = u16_fopen_s(&stream, path, u"rb");
     if (error != 0)
@@ -45,6 +73,7 @@ VMToOSInterface::MemoryMapHandle VMToOSInterface::OpenFile(const char16_t* path,
         errno = error;
         return InvalidFileHandle;
     }
+#endif // TARGET_WASMARCH
 
     struct stat fileInfo;
     int result;

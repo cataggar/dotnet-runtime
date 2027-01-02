@@ -45,6 +45,12 @@ SET_DEFAULT_DEBUG_CHANNEL(THREAD);
 CONST BYTE WAKEUPCODE=0x2A;
 
 #ifdef FEATURE_MULTITHREADING
+#ifdef TARGET_WASI
+// WASI has no pipes, so a thread that was created suspended waits for this condition until its blocking pipe is reset to -1.
+static pthread_mutex_t s_startSuspendedMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t s_startSuspendedCondition = PTHREAD_COND_INITIALIZER;
+#endif // TARGET_WASI
+
 /*++
 Function:
   InternalSuspendNewThreadFromData
@@ -65,6 +71,23 @@ CThreadSuspensionInfo::InternalSuspendNewThreadFromData(
     pThread->suspensionInfo.SetSelfSusp(TRUE);
     ReleaseSuspensionLock(pThread);
 
+#ifdef TARGET_WASI
+    pThread->suspensionInfo.SetBlockingPipe(0);
+    pThread->SetStartStatus(TRUE);
+
+    pthread_mutex_lock(&s_startSuspendedMutex);
+    while (pThread->suspensionInfo.GetBlockingPipe() != -1)
+    {
+        pthread_cond_wait(&s_startSuspendedCondition, &s_startSuspendedMutex);
+    }
+    pthread_mutex_unlock(&s_startSuspendedMutex);
+
+    AcquireSuspensionLock(pThread);
+    pThread->suspensionInfo.SetSelfSusp(FALSE);
+    ReleaseSuspensionLock(pThread);
+
+    return palError;
+#else // TARGET_WASI
     int pipe_descs[2];
     int pipeRv =
 #if HAVE_PIPE2
@@ -118,6 +141,7 @@ CThreadSuspensionInfo::InternalSuspendNewThreadFromData(
     close(pipe_descs[1]);
 
     return palError;
+#endif // TARGET_WASI
 }
 #endif // FEATURE_MULTITHREADING
 
@@ -266,6 +290,12 @@ CThreadSuspensionInfo::InternalResumeThreadFromData(
     // If there is a blocking pipe on this thread, resume it by writing the wake up code to that pipe.
     if (-1 != pthrTarget->suspensionInfo.GetBlockingPipe())
     {
+#if defined(FEATURE_MULTITHREADING) && defined(TARGET_WASI)
+        pthread_mutex_lock(&s_startSuspendedMutex);
+        pthrTarget->suspensionInfo.SetBlockingPipe(-1);
+        pthread_cond_broadcast(&s_startSuspendedCondition);
+        pthread_mutex_unlock(&s_startSuspendedMutex);
+#else // FEATURE_MULTITHREADING && TARGET_WASI
         // If write() is interrupted by a signal before writing data,
         // it returns -1 and sets errno to EINTR. In this case, we
         // attempt the write() again.
@@ -301,6 +331,7 @@ CThreadSuspensionInfo::InternalResumeThreadFromData(
 
         // Reset blocking pipe to -1 since we're done using it.
         pthrTarget->suspensionInfo.SetBlockingPipe(-1);
+#endif // FEATURE_MULTITHREADING && TARGET_WASI
 
         ReleaseSuspensionLocks(pthrResumer, pthrTarget);
         goto InternalResumeThreadFromDataExit;

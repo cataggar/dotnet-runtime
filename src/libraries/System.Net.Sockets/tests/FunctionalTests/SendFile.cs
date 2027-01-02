@@ -117,7 +117,7 @@ namespace System.Net.Sockets.Tests
         [MemberData(nameof(Loopbacks))]
         public Task IncludeFile_Success_LargeFile(IPAddress listenAt) => IncludeFile_Success(listenAt, true, 12_345_678);
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Theory]
         [MemberData(nameof(SendFile_MemberData))]
         public async Task IncludeFile_Success(IPAddress listenAt, bool sendPreAndPostBuffers, int bytesToSend)
         {
@@ -149,7 +149,7 @@ namespace System.Net.Sockets.Tests
                         var recvBuffer = new byte[256];
                         while (true)
                         {
-                            int received = remote.Receive(recvBuffer, 0, recvBuffer.Length, SocketFlags.None);
+                            int received = await remote.ReceiveAsync(recvBuffer, SocketFlags.None);
                             if (received == 0)
                             {
                                 break;
@@ -251,6 +251,7 @@ namespace System.Net.Sockets.Tests
         [InlineData(false)]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/73536", TestPlatforms.iOS | TestPlatforms.tvOS)]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/80169", typeof(PlatformDetection), nameof(PlatformDetection.IsApplePlatform))]
+        [SkipOnPlatform(TestPlatforms.Wasi, "WASI can't abort a connection (no SO_LINGER), so the peer sees a graceful close instead")]
         public async Task SendFileGetsCanceledByDispose(bool owning)
         {
             // Aborting sync operations for non-owning handles is not supported on Unix.

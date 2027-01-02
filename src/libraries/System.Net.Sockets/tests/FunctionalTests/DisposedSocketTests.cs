@@ -201,12 +201,14 @@ namespace System.Net.Sockets.Tests
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support DontFragment")]
         public void DontFragment_Throws_ObjectDisposed()
         {
             Assert.Throws<ObjectDisposedException>(() => GetDisposedSocket().DontFragment);
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support DontFragment")]
         public void SetDontFragment_Throws_ObjectDisposed()
         {
             Assert.Throws<ObjectDisposedException>(() =>
@@ -216,12 +218,14 @@ namespace System.Net.Sockets.Tests
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support MulticastLoopback")]
         public void MulticastLoopback_IPv4_Throws_ObjectDisposed()
         {
             Assert.Throws<ObjectDisposedException>(() => GetDisposedSocket(AddressFamily.InterNetwork).MulticastLoopback);
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support MulticastLoopback")]
         public void SetMulticastLoopback_IPv4_Throws_ObjectDisposed()
         {
             Assert.Throws<ObjectDisposedException>(() =>
@@ -231,12 +235,14 @@ namespace System.Net.Sockets.Tests
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support MulticastLoopback")]
         public void MulticastLoopback_IPv6_Throws_ObjectDisposed()
         {
             Assert.Throws<ObjectDisposedException>(() => GetDisposedSocket(AddressFamily.InterNetworkV6).MulticastLoopback);
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support MulticastLoopback")]
         public void SetMulticastLoopback_IPv6_Throws_ObjectDisposed()
         {
             Assert.Throws<ObjectDisposedException>(() =>
@@ -246,12 +252,14 @@ namespace System.Net.Sockets.Tests
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support Broadcast")]
         public void EnableBroadcast_Throws_ObjectDisposed()
         {
             Assert.Throws<ObjectDisposedException>(() => GetDisposedSocket(socketType: SocketType.Dgram, protocolType: ProtocolType.Udp).EnableBroadcast);
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support Broadcast")]
         public void SetEnableBroadcast_Throws_ObjectDisposed()
         {
             Assert.Throws<ObjectDisposedException>(() =>

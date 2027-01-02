@@ -717,6 +717,46 @@ PALEXPORT int32_t SystemNative_FTruncate(intptr_t fd, int64_t length);
  */
 PALEXPORT int32_t SystemNative_Poll(PollEvent* pollEvents, uint32_t eventCount, int32_t milliseconds, uint32_t* triggered);
 
+#if defined(TARGET_WASI)
+/**
+ * A component model waitable: a subtask, or an end of a stream or future with an operation in progress.
+ */
+typedef struct
+{
+    int32_t Handle;
+    int32_t Event;    // the code of the event that was delivered, or 0
+    uint32_t Payload; // the state of the subtask, or the result of the operation
+} WasiWaitable;
+
+/**
+ * Like SystemNative_Poll, but also waits for component model waitables. `triggered` includes the number of ready waitables.
+ *
+ * Returns Error_ENOTSUP if the C library can't wait for waitables, or can't wait for file descriptors without blocking.
+ */
+PALEXPORT int32_t SystemNative_WasiPollWaitables(PollEvent* pollEvents, uint32_t eventCount, WasiWaitable* waitables, uint32_t waitableCount, int32_t milliseconds, uint32_t* triggered);
+
+/**
+ * A wait for file descriptors that SystemNative_WasiStartPoll has started.
+ */
+typedef struct WasiPoll WasiPoll;
+
+/**
+ * Starts to wait like SystemNative_Poll, but does not block. Adds what has to be waited for to a waitable set, which has to
+ * exist until SystemNative_WasiFinishPoll. `ready` is set to 1 if a file descriptor is ready already, and otherwise to 0.
+ *
+ * Returns an error, or Error_SUCCESS. SystemNative_WasiFinishPoll then has to be called exactly once.
+ */
+PALEXPORT int32_t SystemNative_WasiStartPoll(const PollEvent* pollEvents, uint32_t eventCount, int32_t waitableSet, WasiPoll** poll, int32_t* ready);
+
+/**
+ * Ends the wait and frees `poll`. `pollEvents` has to contain the same events as for SystemNative_WasiStartPoll.
+ *
+ * The event is one of the waitable set, or 0 to end the wait without one. `handled` is set to 1 if it belonged to the wait.
+ * That doesn't mean that a file descriptor is ready, because other uses of it end the wait as well.
+ */
+PALEXPORT int32_t SystemNative_WasiFinishPoll(WasiPoll* poll, int32_t event, int32_t waitable, uint32_t payload, PollEvent* pollEvents, int32_t* handled);
+#endif
+
 /**
  * Notifies the OS kernel that the specified file will be accessed in a particular way soon; this allows the kernel to
  * potentially optimize the access pattern of the file.

@@ -256,6 +256,7 @@ namespace System.Net.Sockets.Tests
         [SkipOnPlatform(TestPlatforms.OSX, "typical OSX install has very low max open file descriptors value")]
         [Fact]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/51392", TestPlatforms.iOS | TestPlatforms.tvOS | TestPlatforms.MacCatalyst)]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support OOBDATA")]
         public void Select_Error_OneReadyAtATime()
         {
             const int Errors = 90; // value larger than the internal value in SocketPal.Unix that swaps between stack and heap allocation
@@ -325,12 +326,12 @@ namespace System.Net.Sockets.Tests
         {
             using (Socket listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
             {
-                listener.LingerState = new LingerOption(true, 0);
+                if (!OperatingSystem.IsWasi()) listener.LingerState = new LingerOption(true, 0);
                 listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
                 listener.Listen(1);
 
                 Socket client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-                client.LingerState = new LingerOption(true, 0);
+                if (!OperatingSystem.IsWasi()) client.LingerState = new LingerOption(true, 0);
 
                 Task<Socket> acceptTask = listener.AcceptAsync();
                 client.Connect(listener.LocalEndPoint);

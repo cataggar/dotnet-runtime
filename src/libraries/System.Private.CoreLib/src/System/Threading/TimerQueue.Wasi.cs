@@ -12,7 +12,7 @@ namespace System.Threading
 #error when compiled with FEATURE_WASM_MANAGED_THREADS, we will use TimerQueue.Portable.cs
 #endif
     //
-    // Wasi implementation of Timer, single-threaded, on top of pollable and wasi:clocks
+    // Wasi implementation of Timer, single-threaded, on top of the timeout of WasiEventLoop's poll or, for WASI 0.2, of pollable and wasi:clocks
     // Based on TimerQueue.Portable.cs
     // Not thread safe
     //
@@ -27,6 +27,18 @@ namespace System.Threading
         private long _scheduledDueTimeMs;
         private TimerQueue(int _)
         {
+        }
+
+        /// <summary>When the event loop should call <see cref="QueueDueTimers"/>, or <see cref="long.MaxValue"/>.</summary>
+        internal static long NextDueTimeMs => s_shortestDueTimeMs;
+
+        internal static void QueueDueTimers()
+        {
+            if (s_shortestDueTimeMs <= Environment.TickCount64)
+            {
+                s_shortestDueTimeMs = long.MaxValue;
+                ThreadPool.UnsafeQueueUserWorkItem(TimerHandler!, null);
+            }
         }
 
         private static void TimerHandler(object _)
@@ -76,6 +88,12 @@ namespace System.Threading
             if (s_shortestDueTimeMs > shortestDueTimeMs)
             {
                 s_shortestDueTimeMs = shortestDueTimeMs;
+                if (WasiEventLoop.UsesWaitables)
+                {
+                    WasiEventLoop.ScheduleWaitablesCheck();
+                    return;
+                }
+
                 ulong shortestWaitMs = (ulong)Math.Max((long)(shortestDueTimeMs - currentTimeMs), 0);
 
                 // `SubscribeDuration` expects nanoseconds:

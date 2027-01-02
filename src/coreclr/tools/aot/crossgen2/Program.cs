@@ -316,6 +316,7 @@ namespace ILCompiler
                     OutputDirectory = _generatePortableCallHelpers,
                     PInvokeModules = Get(_command.DirectPInvoke),
                     PInvokeModuleLists = Get(_command.DirectPInvokeList),
+                    ExcludedWasmImports = Get(_command.ExcludeWasmImport),
                     // The normalized name, so that platform attributes match regardless of how
                     // --targetos was spelled on the command line.
                     TargetOS = targetOS.ToString().ToLowerInvariant(),
@@ -553,6 +554,7 @@ namespace ILCompiler
                     groupConfig.CompileAllPossibleCrossModuleCode = false;
                     groupConfig.InstructionSetSupport = instructionSetSupport;
                     groupConfig.DirectPInvokes = new DirectPInvokeSet(typeSystemContext.Target, Get(_command.DirectPInvoke), Get(_command.DirectPInvokeList));
+                    groupConfig.ExcludedWasmImports = new WasmImportSet(Get(_command.ExcludeWasmImport));
 
                     // Handle non-local generics command line option
                     ModuleDesc nonLocalGenericsHome = compileBubbleGenerics ? inputModules[0] : null;

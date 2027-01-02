@@ -56,6 +56,7 @@ namespace System.Net.Sockets.Tests
 
         [Fact]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/104547", typeof(PlatformDetection), nameof(PlatformDetection.IsQemuLinux))]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support multicast")]
         public void MulticastOption_CreateSocketSetGetOption_GroupAndInterfaceIndex_SetSucceeds_GetThrows()
         {
             int interfaceIndex = 0;
@@ -70,6 +71,7 @@ namespace System.Net.Sockets.Tests
         }
 
         [ConditionalFact(typeof(SocketOptionNameTest), nameof(CanRunMulticastTests))]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support multicast")]
         public async Task MulticastInterface_Set_AnyInterface_Succeeds()
         {
             // On all platforms, index 0 means "any interface"
@@ -136,6 +138,7 @@ namespace System.Net.Sockets.Tests
         [ConditionalFact(typeof(SocketOptionNameTest), nameof(CanRunMulticastTests))]
         [SkipOnPlatform(TestPlatforms.OSX | TestPlatforms.FreeBSD, "Expected behavior is different on OSX or FreeBSD")]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/52124", TestPlatforms.iOS | TestPlatforms.tvOS | TestPlatforms.MacCatalyst)]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support multicast")]
         public async Task MulticastInterface_Set_IPv6_AnyInterface_Succeeds()
         {
             // On all platforms, index 0 means "any interface"
@@ -143,6 +146,7 @@ namespace System.Net.Sockets.Tests
         }
 
         [Fact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support multicast")]
         public void MulticastTTL_Set_IPv4_Succeeds()
         {
             using (Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
@@ -157,6 +161,7 @@ namespace System.Net.Sockets.Tests
         }
 
         [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsNotWindowsNanoNorServerCore))] // Skip on Nano: https://github.com/dotnet/runtime/issues/26286
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support multicast")]
         public void MulticastTTL_Set_IPv6_Succeeds()
         {
             using (Socket socket = new Socket(AddressFamily.InterNetworkV6, SocketType.Dgram, ProtocolType.Udp))
@@ -238,6 +243,7 @@ namespace System.Net.Sockets.Tests
         [InlineData(false)]
         [InlineData(true)]
         [SkipOnPlatform(TestPlatforms.FreeBSD, "on FreeBSD Connect may or may not fail immediately based on timing.")]
+        [SkipOnPlatform(TestPlatforms.Wasi, "WASI can't wait for only the errors of a socket")]
         public void FailedConnect_GetSocketOption_SocketOptionNameError(bool simpleGet)
         {
             using (var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { Blocking = false })
@@ -311,7 +317,7 @@ namespace System.Net.Sockets.Tests
             return receiveSocket;
         }
 
-        [Theory]
+        [ConditionalTheory]
         [InlineData(null, null, null, true)]
         [InlineData(null, null, false, true)]
         [InlineData(null, false, false, true)]
@@ -325,6 +331,11 @@ namespace System.Net.Sockets.Tests
         [InlineData(true, false, true, true)]
         public void ReuseAddress(bool? exclusiveAddressUse, bool? firstSocketReuseAddress, bool? secondSocketReuseAddress, bool expectFailure)
         {
+            if (PlatformDetection.IsWasi && !expectFailure && secondSocketReuseAddress == true)
+            {
+                throw new SkipTestException("WASI sockets can't share an address");
+            }
+
             using (Socket a = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
             {
                 if (exclusiveAddressUse.HasValue)
@@ -373,6 +384,7 @@ namespace System.Net.Sockets.Tests
 
         [Fact]
         [PlatformSpecific(TestPlatforms.AnyUnix)] // Windows defaults are different
+        [SkipOnPlatform(TestPlatforms.Wasi, "In wasi-libc ExclusiveAddressUse is emulated by fake SO_REUSEADDR")]
         public void ExclusiveAddress_Default_Unix()
         {
             using (Socket a = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
@@ -428,6 +440,7 @@ namespace System.Net.Sockets.Tests
         }
 
         [ConditionalFact]
+        [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support FastOpen")]
         public async Task TcpFastOpen_Roundrip_Succeeds()
         {
             if (PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)

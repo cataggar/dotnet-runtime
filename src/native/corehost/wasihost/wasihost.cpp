@@ -70,6 +70,15 @@ extern "C"
 // C++ linkage to match the generated definition (not extern "C").
 const void* callhelpers_pinvoke_override(const char* library_name, const char* entry_point_name);
 
+// The event loop in System.Private.CoreLib, through the app-generated callhelpers. Weak: trimmed if Main isn't
+// asynchronous.
+extern "C"
+{
+    __attribute__((weak)) void WasiEventLoop_AllowMainToReturnToHost();
+    __attribute__((weak)) int32_t WasiEventLoop_StartMain();
+    __attribute__((weak)) int32_t WasiEventLoop_ContinueMain(int32_t event_code, int32_t waitable, uint32_t payload);
+}
+
 // Weak: only linked (from libSystem.Globalization.Native.a) in a non-invariant relink; null and
 // skipped otherwise.
 extern "C" __attribute__((weak)) int32_t GlobalizationNative_LoadICUData(const char* path);
@@ -86,6 +95,29 @@ static std::string s_entry_assembly_name;
 static string_t s_r2r_app_path;
 static string_t s_r2r_core_root;
 static string_t s_r2r_core_libs;
+
+static void* s_host_handle = nullptr;
+static unsigned int s_domain_id = 0;
+
+// Whether wasi:cli/run can return to its caller while an asynchronous Main waits, and what it then has to return.
+static bool s_can_return_to_host = false;
+static int32_t s_callback_code = 0;
+
+#ifdef __wasi_cooperative_threads__
+// The C library gives each call from the host a stack and thread-local storage with this function. The component linker adds
+// the calls. Without it, an export would use those of the thread that ran last.
+extern "C" void __wasm_task_hook(int32_t event) __attribute__((weak));
+
+static bool can_host_call_exports()
+{
+    return __wasm_task_hook != nullptr;
+}
+#else
+static bool can_host_call_exports()
+{
+    return true;
+}
+#endif
 
 static void log_error_info(const char* line)
 {
@@ -192,21 +224,24 @@ static size_t HOST_CONTRACT_CALLTYPE get_runtime_property(
     return (size_t)-1;
 }
 
-int main(int argc, char* argv[])
+[[noreturn]] static void shutdown_and_exit(int exit_code)
 {
-    if (argc < 2)
+    int latched_exit_code = exit_code;
+    int shutdown_result = coreclr_shutdown_2(s_host_handle, s_domain_id, &latched_exit_code);
+    if (shutdown_result < 0)
     {
-        std::fprintf(stderr, "USAGE: %s <assembly> [arguments]\n", argc > 0 ? argv[0] : "wasihost");
-        return -1;
+        std::fprintf(stderr, "coreclr_shutdown_2 failed - Error: 0x%08x\n", shutdown_result);
+        latched_exit_code = -1;
     }
 
-    // argv[1] is the managed entry assembly; argv[2..] are passed to it. Copy the slice into a
-    // const char* vector rather than casting char** to const char**.
-    string_t entry_assembly = pal::get_absolute_path(argv[1]);
-    std::vector<const char*> entry_argv;
-    for (int i = 2; i < argc; ++i)
-        entry_argv.push_back(argv[i]);
+    // Returning from main only reports success/failure through wasi:cli/run.
+    // exit() reports the actual code through wasi:cli/exit's exit-with-code.
+    std::exit(latched_exit_code);
+}
 
+// Initializes the runtime for the app with the given assembly.
+static bool initialize_runtime(const string_t& entry_assembly)
+{
     string_t app_path;
     {
         string_t file;
@@ -277,20 +312,18 @@ int main(int argc, char* argv[])
 
     coreclr_set_error_writer(log_error_info);
 
-    void* host_handle = nullptr;
-    unsigned int domain_id = 0;
     int result = coreclr_initialize(
         exe_path.c_str(),
         "wasihost",
         (int)property_keys.size(),
         property_keys.data(),
         property_values.data(),
-        &host_handle,
-        &domain_id);
+        &s_host_handle,
+        &s_domain_id);
     if (result < 0)
     {
         std::fprintf(stderr, "coreclr_initialize failed - Error: 0x%08x\n", result);
-        return -1;
+        return false;
     }
 
     coreclr_set_error_writer(nullptr);
@@ -306,10 +339,35 @@ int main(int argc, char* argv[])
         GlobalizationNative_LoadICUData(icu_data_path.c_str());
     }
 
+    return true;
+}
+
+int main(int argc, char* argv[])
+{
+    if (argc < 2)
+    {
+        std::fprintf(stderr, "USAGE: %s <assembly> [arguments]\n", argc > 0 ? argv[0] : "wasihost");
+        return -1;
+    }
+
+    // argv[1] is the managed entry assembly; argv[2..] are passed to it. Copy the slice into a
+    // const char* vector rather than casting char** to const char**.
+    string_t entry_assembly = pal::get_absolute_path(argv[1]);
+    std::vector<const char*> entry_argv;
+    for (int i = 2; i < argc; ++i)
+        entry_argv.push_back(argv[i]);
+
+    if (!initialize_runtime(entry_assembly))
+        return -1;
+
+    bool can_return_to_host = s_can_return_to_host && WasiEventLoop_StartMain != nullptr;
+    if (can_return_to_host)
+        WasiEventLoop_AllowMainToReturnToHost();
+
     unsigned int exit_code = 0;
-    result = coreclr_execute_assembly(
-        host_handle,
-        domain_id,
+    int result = coreclr_execute_assembly(
+        s_host_handle,
+        s_domain_id,
         (int)entry_argv.size(),
         entry_argv.data(),
         entry_assembly.c_str(),
@@ -320,15 +378,53 @@ int main(int argc, char* argv[])
         return -1;
     }
 
-    int latched_exit_code = exit_code;
-    int shutdown_result = coreclr_shutdown_2(host_handle, domain_id, &latched_exit_code);
-    if (shutdown_result < 0)
+    if (can_return_to_host)
     {
-        std::fprintf(stderr, "coreclr_shutdown_2 failed - Error: 0x%08x\n", shutdown_result);
-        latched_exit_code = -1;
+        s_callback_code = WasiEventLoop_StartMain();
+        if (s_callback_code != 0)
+            return 0;
     }
 
-    // Returning from main only reports success/failure through wasi:cli/run.
-    // exit() reports the actual code through wasi:cli/exit's exit-with-code.
-    std::exit(latched_exit_code);
+    shutdown_and_exit(exit_code);
+}
+
+// For native code of apps that export other functions than wasi:cli/run. It has to call this before it calls managed code,
+// which can happen without Main having run.
+extern "C" bool WasiHost_InitializeRuntime(const char* assembly_path)
+{
+    if (!can_host_call_exports())
+    {
+        std::fprintf(stderr, "With threads, a component with exports other than wasi:cli/run needs wazig v1.0.0-beta.6 or later.\n");
+        return false;
+    }
+
+    return s_host_handle != nullptr || initialize_runtime(pal::get_absolute_path(assembly_path));
+}
+
+// The asynchronous wasi:cli/run of WASI 0.3, with its callback. WasiApp.CoreCLR.targets exports these for WASI 0.3, in place
+// of the synchronous one of the C library. They are unused, and not linked, for WASI 0.2.
+extern "C" int __main_void();
+extern "C" int32_t wasihost_run() __asm__("[async-lift]wasi:cli/run@0.3.0#run");
+extern "C" int32_t wasihost_run_callback(int32_t event_code, int32_t waitable, uint32_t payload)
+    __asm__("[callback][async-lift]wasi:cli/run@0.3.0#run");
+
+extern "C" int32_t wasihost_run()
+{
+    s_can_return_to_host = can_host_call_exports();
+
+    // This gets the arguments and calls main, which only returns if it has failed or if the app has to wait.
+    int result = __main_void();
+    if (s_callback_code == 0)
+        std::exit(result);
+
+    return s_callback_code;
+}
+
+extern "C" int32_t wasihost_run_callback(int32_t event_code, int32_t waitable, uint32_t payload)
+{
+    int32_t callback_code = WasiEventLoop_ContinueMain(event_code, waitable, payload);
+    if (callback_code == 0)
+        shutdown_and_exit(0);
+
+    return callback_code;
 }

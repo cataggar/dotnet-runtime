@@ -463,6 +463,11 @@
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiOutputStream.cs" />
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiInputStream.cs" />
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttp.cs" />
+    <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpClientImports.cs" />
+    <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpClientInterop.cs" />
+    <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpClientRequest.cs" />
+    <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpClientRequestStream.cs" />
+    <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpClientResponseStream.cs" />
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpWorld.wit.Imports.wasi.clocks.v0_2_8.IMonotonicClockImports.cs" />
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpWorld.wit.Imports.wasi.clocks.v0_2_8.MonotonicClockImportsInterop.cs" />
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpWorld.wit.Imports.wasi.http.v0_2_8.IOutgoingHandlerImports.cs" />
@@ -475,7 +480,8 @@
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpWorld.wit.Imports.wasi.io.v0_2_8.IStreamsImports.cs" />
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpWorld.wit.Imports.wasi.io.v0_2_8.PollImportsInterop.cs" />
     <Compile Include="System\Net\Http\WasiHttpHandler\WasiHttpWorld.wit.Imports.wasi.io.v0_2_8.StreamsImportsInterop.cs" />
-    <!-- wasi:http component type that app links pass to wasm-component-ld. -->
+    <!-- wasi:http component types that app links pass to the linker, for WASI 0.3 and 0.2. -->
+    <NativeBinPlaceItem Include="System\Net\Http\WasiHttpHandler\WasiHttpClientWorld_component_type.wit" />
     <NativeBinPlaceItem Include="System\Net\Http\WasiHttpHandler\WasiHttpWorld_component_type.wit" />
     <BinPlaceDir Include="$(MicrosoftNetCoreAppRuntimePackNativeDir)" ItemName="NativeBinPlaceItem" />
     <BinPlaceDir Include="$(LibrariesNativeArtifactsPath)" ItemName="NativeBinPlaceItem" />

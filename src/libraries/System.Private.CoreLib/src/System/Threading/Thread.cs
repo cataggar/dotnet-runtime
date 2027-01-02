@@ -563,8 +563,10 @@ namespace System.Threading
         [ThreadStatic]
         public static bool WarnOnBlockingWaitOnJSInteropThread;
 
+#if TARGET_BROWSER
         [MethodImplAttribute(MethodImplOptions.InternalCall)]
         private static extern unsafe void WarnAboutBlockingWait(char* stack, int length);
+#endif
 
         public static unsafe void AssureBlockingPossible()
         {
@@ -572,6 +574,7 @@ namespace System.Threading
             {
                 throw new PlatformNotSupportedException(SR.WasmThreads_BlockingWaitNotSupportedOnJSInterop);
             }
+#if TARGET_BROWSER
             else if (WarnOnBlockingWaitOnJSInteropThread)
             {
                 var st = $"Blocking the thread with JS interop is dangerous and could lead to deadlock. ManagedThreadId: {Environment.CurrentManagedThreadId}\n{Environment.StackTrace}";
@@ -580,6 +583,7 @@ namespace System.Threading
                     WarnAboutBlockingWait(stack, st.Length);
                 }
             }
+#endif
         }
 
         public static void ForceBlockingWait(Action<object?> action, object? state = null)

@@ -1352,6 +1352,167 @@ int32_t SystemNative_Poll(PollEvent* pollEvents, uint32_t eventCount, int32_t mi
     return Common_Poll(pollEvents, eventCount, milliseconds, triggered);
 }
 
+#if defined(TARGET_WASI)
+// A WASI 0.3 C library may extend poll() with this. Other C libraries do not have it.
+struct __wasip3_waitable
+{
+    int32_t waitable;
+    int32_t event;
+    uint32_t payload;
+};
+__attribute__((weak)) int __wasip3_poll_waitables(struct pollfd* fds, nfds_t nfds, int timeout, struct __wasip3_waitable* waitables, size_t waitables_len);
+
+// The same for a wait that does not block.
+struct __wasip3_poll;
+__attribute__((weak)) struct __wasip3_poll* __wasip3_poll_start(struct pollfd* fds, nfds_t nfds, int32_t waitable_set, int* ready);
+__attribute__((weak)) int __wasip3_poll_finish(struct __wasip3_poll* poll, int32_t event, int32_t waitable, uint32_t payload, int* handled);
+
+c_static_assert(sizeof(WasiWaitable) == sizeof(struct __wasip3_waitable));
+c_static_assert(offsetof(WasiWaitable, Handle) == offsetof(struct __wasip3_waitable, waitable));
+c_static_assert(offsetof(WasiWaitable, Event) == offsetof(struct __wasip3_waitable, event));
+c_static_assert(offsetof(WasiWaitable, Payload) == offsetof(struct __wasip3_waitable, payload));
+
+static void ConvertPollEventsToPollFds(const PollEvent* pollEvents, struct pollfd* pollfds, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++)
+    {
+        pollfds[i].fd = pollEvents[i].FileDescriptor;
+        pollfds[i].events = Common_ConvertPollEventsPalToPlatform(pollEvents[i].Events);
+        pollfds[i].revents = 0;
+    }
+}
+
+static void ConvertTriggeredEvents(const struct pollfd* pollfds, PollEvent* pollEvents, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++)
+    {
+        pollEvents[i].TriggeredEvents = Common_ConvertPollEventsPlatformToPal(pollfds[i].revents);
+    }
+}
+
+int32_t SystemNative_WasiPollWaitables(PollEvent* pollEvents, uint32_t eventCount, WasiWaitable* waitables, uint32_t waitableCount, int32_t milliseconds, uint32_t* triggered)
+{
+    if ((pollEvents == NULL && eventCount > 0) || (waitables == NULL && waitableCount > 0) || triggered == NULL)
+    {
+        return Error_EFAULT;
+    }
+
+    *triggered = 0;
+
+    if (milliseconds < -1)
+    {
+        return Error_EINVAL;
+    }
+
+    if (__wasip3_poll_waitables == NULL || __wasip3_poll_start == NULL || __wasip3_poll_finish == NULL)
+    {
+        return Error_ENOTSUP;
+    }
+
+    struct pollfd stackBuffer[64];
+    struct pollfd* pollfds = stackBuffer;
+    if (eventCount > ARRAY_SIZE(stackBuffer))
+    {
+        pollfds = (struct pollfd*)calloc(eventCount, sizeof(*pollfds));
+        if (pollfds == NULL)
+        {
+            return Error_ENOMEM;
+        }
+    }
+
+    ConvertPollEventsToPollFds(pollEvents, pollfds, eventCount);
+
+    int rv;
+    while ((rv = __wasip3_poll_waitables(pollfds, (nfds_t)eventCount, milliseconds, (struct __wasip3_waitable*)waitables, waitableCount)) < 0 && errno == EINTR);
+
+    int32_t error = Error_SUCCESS;
+    if (rv < 0)
+    {
+        error = ConvertErrorPlatformToPal(errno);
+    }
+    else
+    {
+        *triggered = (uint32_t)rv;
+        ConvertTriggeredEvents(pollfds, pollEvents, eventCount);
+    }
+
+    if (pollfds != stackBuffer)
+    {
+        free(pollfds);
+    }
+
+    return error;
+}
+
+struct WasiPoll
+{
+    struct __wasip3_poll* Poll;
+    uint32_t EventCount;
+    struct pollfd PollFds[]; // the C library uses these until the wait ends
+};
+
+int32_t SystemNative_WasiStartPoll(const PollEvent* pollEvents, uint32_t eventCount, int32_t waitableSet, WasiPoll** poll, int32_t* ready)
+{
+    if (pollEvents == NULL || poll == NULL || ready == NULL)
+    {
+        return Error_EFAULT;
+    }
+
+    *poll = NULL;
+    *ready = 0;
+
+    if (__wasip3_poll_start == NULL || __wasip3_poll_finish == NULL)
+    {
+        return Error_ENOTSUP;
+    }
+
+    size_t size;
+    if (!multiply_s(sizeof(struct pollfd), (size_t)eventCount, &size) || !add_s(size, sizeof(WasiPoll), &size))
+    {
+        return Error_ENOMEM;
+    }
+
+    WasiPoll* result = (WasiPoll*)malloc(size);
+    if (result == NULL)
+    {
+        return Error_ENOMEM;
+    }
+
+    result->EventCount = eventCount;
+    ConvertPollEventsToPollFds(pollEvents, result->PollFds, eventCount);
+
+    int isReady = 0;
+    result->Poll = __wasip3_poll_start(result->PollFds, (nfds_t)eventCount, waitableSet, &isReady);
+    if (result->Poll == NULL)
+    {
+        int32_t error = ConvertErrorPlatformToPal(errno);
+        free(result);
+        return error;
+    }
+
+    *poll = result;
+    *ready = isReady;
+    return Error_SUCCESS;
+}
+
+int32_t SystemNative_WasiFinishPoll(WasiPoll* poll, int32_t event, int32_t waitable, uint32_t payload, PollEvent* pollEvents, int32_t* handled)
+{
+    if (poll == NULL || pollEvents == NULL || handled == NULL)
+    {
+        return Error_EFAULT;
+    }
+
+    int isHandled = 0;
+    int rv = __wasip3_poll_finish(poll->Poll, event, waitable, payload, &isHandled);
+    int32_t error = rv < 0 ? ConvertErrorPlatformToPal(errno) : Error_SUCCESS;
+
+    *handled = isHandled;
+    ConvertTriggeredEvents(poll->PollFds, pollEvents, poll->EventCount);
+    free(poll);
+    return error;
+}
+#endif
+
 int32_t SystemNative_PosixFAdvise(intptr_t fd, int64_t offset, int64_t length, int32_t advice)
 {
 #if HAVE_POSIX_ADVISE

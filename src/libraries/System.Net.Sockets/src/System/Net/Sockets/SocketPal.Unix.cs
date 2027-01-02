@@ -902,9 +902,11 @@ namespace System.Net.Sockets
         private static bool TryCompleteZeroByteReceiveWasi(SafeSocketHandle socket, out SocketError errorCode)
         {
             Interop.Error err = Interop.Sys.Poll(socket, Interop.PollEvents.POLLIN, timeout: 0, out Interop.PollEvents events);
-            if (err != Interop.Error.SUCCESS)
+            const Interop.PollEvents ErrorEvents = Interop.PollEvents.POLLERR | Interop.PollEvents.POLLHUP | Interop.PollEvents.POLLNVAL;
+            if (err != Interop.Error.SUCCESS || (events & ErrorEvents) != 0)
             {
-                // wasi-libc can't poll a TCP socket that isn't connected; a zero-length receive reports the real error (ENOTCONN).
+                // wasi-libc can't poll a TCP socket that isn't connected, and other C libraries report an error event for it.
+                // A zero-length receive reports the real error (ENOTCONN), or none after an orderly shutdown.
                 byte buffer;
                 // SAFETY: To be audited
                 unsafe
@@ -1247,7 +1249,7 @@ namespace System.Net.Sockets
 
         public static SocketError SetBlocking(SafeSocketHandle handle, bool shouldBlock, out bool willBlock)
         {
-            if (OperatingSystem.IsWasi() && shouldBlock) throw new PlatformNotSupportedException();
+            if (!RuntimeFeature.IsMultithreadingSupported && shouldBlock) throw new PlatformNotSupportedException();
 
             handle.IsNonBlocking = !shouldBlock;
             willBlock = shouldBlock;

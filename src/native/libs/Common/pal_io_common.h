@@ -79,7 +79,7 @@ inline static int16_t Common_ConvertPollEventsPalToPlatform(int16_t palEvents)
     {
         platformEvents |= POLLIN;
     }
-#ifdef POLLPRI // not available in WASI
+#if defined(POLLPRI) && !defined(TARGET_WASI) // not available in WASI
     if ((palEvents & PAL_POLLPRI) != 0)
     {
         platformEvents |= POLLPRI;
@@ -114,7 +114,7 @@ inline static int16_t Common_ConvertPollEventsPlatformToPal(int16_t platformEven
     {
         palEvents |= PAL_POLLIN;
     }
-#ifdef POLLPRI // not available in WASI
+#if defined(POLLPRI) && !defined(TARGET_WASI) // not available in WASI
     if ((platformEvents & POLLPRI) != 0)
     {
         palEvents |= PAL_POLLPRI;

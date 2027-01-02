@@ -93,7 +93,7 @@
 
     <!-- WASI: pass the acquired wasi-sdk to the native build. -->
     <PropertyGroup Condition="'$(TargetsWasi)' == 'true'">
-      <_CoreHostBuildEnvironmentVariables>WASI_SDK_PATH=$(RuntimeBuildWasiSdkPath)</_CoreHostBuildEnvironmentVariables>
+      <_CoreHostBuildEnvironmentVariables>WASI_SDK_PATH=$(RuntimeBuildWasiSdkPath);WASM_ENABLE_THREADS=$(WasmEnableThreads)</_CoreHostBuildEnvironmentVariables>
     </PropertyGroup>
 
     <!--
@@ -173,7 +173,7 @@
 
     <!-- WASI: gen-buildsys.cmd needs WASI_SDK_PATH (set by the AcquireWasiSdk dependency above). -->
     <PropertyGroup Condition="'$(TargetsWasi)' == 'true'">
-      <_CoreHostBuildEnvironmentVariables>WASI_SDK_PATH=$(RuntimeBuildWasiSdkPath)</_CoreHostBuildEnvironmentVariables>
+      <_CoreHostBuildEnvironmentVariables>WASI_SDK_PATH=$(RuntimeBuildWasiSdkPath);WASM_ENABLE_THREADS=$(WasmEnableThreads)</_CoreHostBuildEnvironmentVariables>
     </PropertyGroup>
 
     <!--

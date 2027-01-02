@@ -2176,6 +2176,59 @@ public class WasmArgumentLayoutTests
         }
     }
 
+    /// <summary>
+    /// The fixup of a direct call fails the whole calling method if the host doesn't have the import, so
+    /// calls to excluded imports can't be direct.
+    /// </summary>
+    [Fact]
+    public void ExcludedWasmImportsAreNotDirectPInvokes()
+    {
+        string workingDirectory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        Directory.CreateDirectory(workingDirectory);
+        try
+        {
+            string input = CompileCallbackAssembly("""
+                using System.Runtime.CompilerServices;
+                using System.Runtime.InteropServices;
+                [assembly: DisableRuntimeMarshalling]
+                public static class Imports
+                {
+                    [DllImport("module-a", EntryPoint = "included"), WasmImportLinkage]
+                    public static extern void Included();
+                    [DllImport("module-a", EntryPoint = "excluded"), WasmImportLinkage]
+                    public static extern void ExcludedByName();
+                    [DllImport("module-b"), WasmImportLinkage]
+                    public static extern void ExcludedByModule();
+                }
+                """, Path.Combine(workingDirectory, "Imports.dll"));
+            ReadyToRunCompilerContext context = WasmTestHelpers.CreateContext(input);
+            EcmaModule module = context.GetModuleForSimpleName("Imports");
+            var group = new ReadyToRunSingleAssemblyCompilationModuleGroup(new ReadyToRunCompilationModuleGroupConfig
+            {
+                Context = context,
+                CompilationModuleSet = [module],
+                VersionBubbleModuleSet = [module],
+                CrossModuleInlineable = [],
+                ExcludedWasmImports = new WasmImportSet(["module-a!excluded", "module-b"]),
+            });
+
+            MetadataType imports = module.GetType(""u8, "Imports"u8);
+            Assert.True(group.IsDirectPInvoke(imports.GetMethod("Included"u8, null)));
+            Assert.False(group.IsDirectPInvoke(imports.GetMethod("ExcludedByName"u8, null)));
+            Assert.False(group.IsDirectPInvoke(imports.GetMethod("ExcludedByModule"u8, null)));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(workingDirectory, recursive: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
     [Fact]
     public void PortableCallHelpersWasmImportsUseModuleAndEntryPoint()
     {
@@ -2199,6 +2252,10 @@ public class WasmArgumentLayoutTests
                     public static extern int IncompatibleFirst(int value);
                     [DllImport("module-c", EntryPoint = "incompatible"), WasmImportLinkage]
                     public static extern double IncompatibleSecond(double value);
+                    [DllImport("module-b", EntryPoint = "excluded"), WasmImportLinkage]
+                    public static extern int ExcludedByName(int value);
+                    [DllImport("module-d", EntryPoint = "shared"), WasmImportLinkage]
+                    public static extern int ExcludedByModule(int value);
                     [DllImport("Native", EntryPoint = "static_function")]
                     public static extern int Static(int value);
                 }
@@ -2209,6 +2266,7 @@ public class WasmArgumentLayoutTests
                 OutputDirectory = Path.Combine(workingDirectory, "generated"),
                 TargetOS = "browser",
                 PInvokeModules = ["Native"],
+                ExcludedWasmImports = ["module-b!excluded", "module-d", "Native"],
             };
             var log = new StringWriter();
             Assert.True(PortableCallHelpersGenerator.Run(context, options, new Logger(log, isVerbose: false)) == 0,

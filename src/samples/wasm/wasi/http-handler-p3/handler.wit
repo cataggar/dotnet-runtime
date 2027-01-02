@@ -1,0 +1,5 @@
+package sample:http-handler;
+
+world http-handler {
+  export wasi:http/handler@0.3.0;
+}

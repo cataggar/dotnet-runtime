@@ -71,7 +71,7 @@ namespace System.Net.Sockets.Tests
             }
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Fact]
         public async Task Dispose_WhileInUse_DisposeDelayed()
         {
             using (var listen = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp))
@@ -97,7 +97,7 @@ namespace System.Net.Sockets.Tests
 
                     receiveSaea.Dispose();
 
-                    server.Send(new byte[1]);
+                    await server.SendAsync(new byte[1]);
                     await tcs.Task; // completes successfully even though it was disposed
 
                     Assert.Throws<ObjectDisposedException>(() => client.ReceiveAsync(receiveSaea));
@@ -433,9 +433,9 @@ namespace System.Net.Sockets.Tests
         [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support FastOpen")]
         public async Task ConnectAsync_WithData_OK(bool useFastOpen, int size)
         {
-            if (useFastOpen && PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)
+            if (useFastOpen && (PlatformDetection.IsWasi || (PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)))
             {
-                // Old Windows versions do not support fast open and SetSocketOption fails with error.
+                // WASI and old Windows versions do not support fast open and SetSocketOption fails with error.
                 throw new SkipTestException("TCP fast open is not supported");
             }
 
@@ -529,9 +529,9 @@ namespace System.Net.Sockets.Tests
         [InlineData(true, 10_000)]      // This should be too big to fit completely to first packet.
         public async Task Connect_WithData_OK(bool useFastOpen, int size)
         {
-            if (useFastOpen && PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)
+            if (useFastOpen && (PlatformDetection.IsWasi || (PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)))
             {
-                // Old Windows versions do not support fast open and SetSocketOption fails with error.
+                // WASI and old Windows versions do not support fast open and SetSocketOption fails with error.
                 throw new SkipTestException("TCP fast open is not supported");
             }
 
@@ -540,7 +540,9 @@ namespace System.Net.Sockets.Tests
                 listen.Bind(new IPEndPoint(IPAddress.Loopback, 0));
                 listen.Listen();
 
-                var client = new Socket(SocketType.Stream, ProtocolType.Tcp);
+                var client = PlatformDetection.IsWasi // doesn't support DualMode
+                    ? new Socket(listen.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                    : new Socket(SocketType.Stream, ProtocolType.Tcp);
                 if (useFastOpen)
                 {
                     listen.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.FastOpen, 1);
@@ -1052,7 +1054,7 @@ namespace System.Net.Sockets.Tests
             }, 30_000));
         }
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
         public async Task SendTo_DifferentEP_Success(bool ipv4)
@@ -1072,31 +1074,70 @@ namespace System.Net.Sockets.Tests
             ArraySegment<byte> receiveBuffer = new ArraySegment<byte>(receiveInternalBuffer, 0, receiveInternalBuffer.Length);
 
             using SocketAsyncEventArgs saea = new SocketAsyncEventArgs();
-            ManualResetEventSlim mres = new ManualResetEventSlim(false);
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
             saea.SetBuffer(sendBuffer);
             saea.RemoteEndPoint = receiver1.LocalEndPoint;
-            saea.Completed += delegate { mres.Set(); };
+            saea.Completed += delegate { completed.SetResult(); };
             if (sender.SendToAsync(saea))
             {
                 // did not finish synchronously.
-                mres.Wait();
+                await completed.Task.WaitAsync(TestSettings.PassingTestTimeout);
             }
 
             SocketReceiveFromResult result = await receiver1.ReceiveFromAsync(receiveBuffer, remoteEp).WaitAsync(TestSettings.PassingTestTimeout);
             Assert.Equal(sendBuffer.Length, result.ReceivedBytes);
-            mres.Reset();
 
-
+            completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             saea.RemoteEndPoint = receiver2.LocalEndPoint;
             if (sender.SendToAsync(saea))
             {
                 // did not finish synchronously.
-                mres.Wait();
+                await completed.Task.WaitAsync(TestSettings.PassingTestTimeout);
             }
 
             result = await receiver2.ReceiveFromAsync(receiveBuffer, remoteEp).WaitAsync(TestSettings.PassingTestTimeout);
             Assert.Equal(sendBuffer.Length, result.ReceivedBytes);
+        }
+
+        [Theory]
+        [InlineData(new[] { 300, 200 }, new[] { 500 })]
+        [InlineData(new[] { 500 }, new[] { 300, 200 })]
+        [InlineData(new[] { 100, 0, 250, 150 }, new[] { 200, 0, 100, 400 })]
+        public async Task SendToReceiveFrom_MultipleBuffers_TransfersWholeDatagram(int[] sendSizes, int[] receiveSizes)
+        {
+            using Socket receiver = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            using Socket sender = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            receiver.BindToAnonymousPort(IPAddress.Loopback);
+            sender.BindToAnonymousPort(IPAddress.Loopback);
+
+            List<ArraySegment<byte>> sendBuffers = sendSizes.Select(size => new ArraySegment<byte>(new byte[size])).ToList();
+            List<ArraySegment<byte>> receiveBuffers = receiveSizes.Select(size => new ArraySegment<byte>(new byte[size])).ToList();
+            foreach (ArraySegment<byte> buffer in sendBuffers)
+            {
+                Random.Shared.NextBytes(buffer);
+            }
+            byte[] sent = sendBuffers.SelectMany(buffer => buffer).ToArray();
+
+            using var receiveArgs = new SocketAsyncEventArgs { BufferList = receiveBuffers, RemoteEndPoint = new IPEndPoint(IPAddress.Any, 0) };
+            using var sendArgs = new SocketAsyncEventArgs { BufferList = sendBuffers, RemoteEndPoint = receiver.LocalEndPoint };
+            Task received = RunAsync(receiveArgs, receiver.ReceiveFromAsync);
+            await RunAsync(sendArgs, sender.SendToAsync).WaitAsync(TestSettings.PassingTestTimeout);
+            await received.WaitAsync(TestSettings.PassingTestTimeout);
+
+            Assert.Equal(SocketError.Success, sendArgs.SocketError);
+            Assert.Equal(SocketError.Success, receiveArgs.SocketError);
+            Assert.Equal(sent.Length, sendArgs.BytesTransferred);
+            Assert.Equal(sent.Length, receiveArgs.BytesTransferred);
+            Assert.Equal(sender.LocalEndPoint, receiveArgs.RemoteEndPoint);
+            AssertExtensions.SequenceEqual(sent, receiveBuffers.SelectMany(buffer => buffer).Take(sent.Length).ToArray());
+
+            static Task RunAsync(SocketAsyncEventArgs args, Func<SocketAsyncEventArgs, bool> start)
+            {
+                var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                args.Completed += delegate { completed.SetResult(); };
+                return start(args) ? completed.Task : Task.CompletedTask;
+            }
         }
 
         [ConditionalFact(typeof(DualModeBase), nameof(DualModeBase.LocalhostIsBothIPv4AndIPv6))]
@@ -1234,7 +1275,7 @@ namespace System.Net.Sockets.Tests
     {
         internal static void Connect(this Socket socket, EndPoint ep, Memory<byte> buffer, int timeout)
         {
-            Assert.False(OperatingSystem.IsWasi()); // wait below requires threading
+            Assert.True(PlatformDetection.IsMultithreadingSupported); // wait below requires threading
 
             var re = new ManualResetEventSlim();
             var saea = new SocketAsyncEventArgs();

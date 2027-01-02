@@ -74,6 +74,10 @@ if [ "$build_arch" = "wasm" ] || [ "$build_arch" = "wasm64" ]; then
         fi
 
         CMAKE_TOOLCHAIN_FILE="$WASI_SDK_PATH/share/cmake/wasi-sdk-p2.cmake"
+        # Threads need the component model of WASI 0.3.
+        if [[ "${WASM_ENABLE_THREADS:-}" == "true" ]]; then
+            CMAKE_TOOLCHAIN_FILE="$WASI_SDK_PATH/share/cmake/wasi-sdk-p3.cmake"
+        fi
         CLR_CMAKE_TARGET_OS=wasi
     else
         echo "Error: target_os must be browser, or wasi for wasm, when build_arch is $build_arch."

@@ -904,6 +904,28 @@ NOINLINE static void InterpThrow(InterpMethodContextFrame* pFrame, const int32_t
     COMPlusThrow(exType);
 }
 
+#if defined(TARGET_WASI) && defined(FEATURE_MULTITHREADING)
+// The host only runs another thread when the current one blocks or yields. A loop that waits for another thread without doing
+// so would never end, so yield now and then at the safepoints of loops.
+static uint32_t s_safepointsSinceYield = 0;
+
+NOINLINE static void InterpYieldToOtherThreads()
+{
+    CONTRACTL
+    {
+        THROWS;
+        GC_TRIGGERS;
+        MODE_COOPERATIVE;
+    }
+    CONTRACTL_END;
+
+    s_safepointsSinceYield = 0;
+    GCX_PREEMP_REGION_BEGIN();
+    minipal_switch_to_thread(0);
+    GCX_PREEMP_REGION_END();
+}
+#endif // TARGET_WASI && FEATURE_MULTITHREADING
+
 NOINLINE static void InterpHandleThreadTrap()
 {
     CONTRACTL
@@ -2193,6 +2215,10 @@ SWITCH_OPCODE:
 
                 INTOP_CASE(INTOP_SAFEPOINT)
                     pFrame->ip = ip;
+#if defined(TARGET_WASI) && defined(FEATURE_MULTITHREADING)
+                    if (++s_safepointsSinceYield >= 16 * 1024)
+                        InterpYieldToOtherThreads();
+#endif
                     if (g_TrapReturningThreads)
                         InterpHandleThreadTrap();
                     ip++;

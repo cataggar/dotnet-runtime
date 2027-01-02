@@ -108,6 +108,8 @@ namespace ILCompiler
             new("--print-repro-instructions") { Description = SR.PrintReproInstructionsOption };
         public Option<string> GeneratePortableCallHelpers { get; } =
             new("--generate-portable-callhelpers") { Description = SR.GeneratePortableCallHelpersOption };
+        public Option<string[]> ExcludeWasmImport { get; } =
+            new("--exclude-wasm-import") { DefaultValueFactory = _ => Array.Empty<string>(), Description = SR.ExcludeWasmImportOption };
         public Option<string> GenerateWasmDataObject { get; } =
             new("--generate-wasm-data-object") { Description = SR.GenerateWasmDataObjectOption };
         public Option<string[]> DirectPInvoke { get; } =
@@ -235,6 +237,7 @@ namespace ILCompiler
             Options.Add(JitPath);
             Options.Add(PrintReproInstructions);
             Options.Add(GeneratePortableCallHelpers);
+            Options.Add(ExcludeWasmImport);
             Options.Add(GenerateWasmDataObject);
             Options.Add(DirectPInvoke);
             Options.Add(DirectPInvokeList);

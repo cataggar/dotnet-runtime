@@ -28,24 +28,16 @@ namespace System.Net.Http
 
         public async Task<HttpResponseMessage> SendRequestAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri is not { IsAbsoluteUri: true } requestUri)
-            {
-                throw new InvalidOperationException(SR.net_http_client_invalid_requesturi);
-            }
-
-            if (!string.Equals(requestUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && !string.Equals(requestUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new NotSupportedException(SR.Format(SR.net_http_unsupported_requesturi_scheme, requestUri.Scheme));
-            }
+            Uri requestUri = WasiHttpInterop.GetRequestUri(request);
 
             try
             {
                 var requestHeaders = WasiHttpInterop.ConvertRequestHeaders(request);
                 var outgoingRequest = new OutgoingRequest(requestHeaders); // passing requestHeaders ownership
                 outgoingRequest.SetMethod(WasiHttpInterop.ConvertMethod(request.Method));
-                outgoingRequest.SetScheme(WasiHttpInterop.ConvertScheme(request.RequestUri));
-                outgoingRequest.SetAuthority(WasiHttpInterop.ConvertAuthority(request.RequestUri));
-                outgoingRequest.SetPathWithQuery(request.RequestUri.PathAndQuery);
+                outgoingRequest.SetScheme(WasiHttpInterop.ConvertScheme(requestUri));
+                outgoingRequest.SetAuthority(WasiHttpInterop.ConvertAuthority(requestUri));
+                outgoingRequest.SetPathWithQuery(requestUri.PathAndQuery);
 
                 // The request body is streamed concurrently with waiting for the response,
                 // which may arrive before the body has been fully sent.
@@ -184,6 +176,11 @@ namespace System.Net.Http
 
         protected internal override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            if (WasiHttpClientInterop.IsSupported)
+            {
+                return await WasiHttpClientRequest.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            }
+
             var wasiRequest = new WasiRequestWrapper();
             try
             {
