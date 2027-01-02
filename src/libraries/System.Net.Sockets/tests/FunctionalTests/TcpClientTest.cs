@@ -1,6 +1,7 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using Microsoft.DotNet.XUnitExtensions;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -503,6 +504,11 @@ namespace System.Net.Sockets.Tests
         [InlineData(true, "::1")]
         public void CtorConnect_Success(bool useIPv6, string connectString)
         {
+            if (PlatformDetection.IsWasi && !useIPv6 && IPAddress.TryParse(connectString, out _))
+            {
+                throw new SkipTestException("WASI doesn't support the dual-mode socket that TcpClient creates for this address");
+            }
+
             if (!Socket.OSSupportsIPv6)
             {
                 return;

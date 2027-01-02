@@ -108,6 +108,8 @@ static const Entry s_sysNative[] =
     DllImportEntry(SystemNative_Poll)
 #if defined(TARGET_WASI)
     DllImportEntry(SystemNative_WasiPollWaitables)
+    DllImportEntry(SystemNative_WasiStartPoll)
+    DllImportEntry(SystemNative_WasiFinishPoll)
 #endif // defined(TARGET_WASI)
     DllImportEntry(SystemNative_PosixFAdvise)
     DllImportEntry(SystemNative_FAllocate)

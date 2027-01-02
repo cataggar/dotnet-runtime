@@ -311,13 +311,11 @@ namespace System.Net.Sockets.Tests
             }
         }
 
-        [ConditionalTheory(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void ReceiveSent_ReuseEventArgsAcrossAddressFamilies_Success(bool ipv4First)
+        public async Task ReceiveSent_ReuseEventArgsAcrossAddressFamilies_Success(bool ipv4First)
         {
-            const int TimeoutMs = 30_000;
-
             using Socket ipv4Socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             using Socket ipv6Socket = new Socket(AddressFamily.InterNetworkV6, SocketType.Dgram, ProtocolType.Udp);
             ipv6Socket.DualMode = false;
@@ -325,17 +323,17 @@ namespace System.Net.Sockets.Tests
             ipv6Socket.BindToAnonymousPort(IPAddress.IPv6Loopback);
 
             using var saea = new SocketAsyncEventArgs();
-            var completed = new ManualResetEventSlim();
-            saea.Completed += delegate { completed.Set(); };
+            TaskCompletionSource completed = null;
+            saea.Completed += delegate { completed.SetResult(); };
             saea.SetBuffer(new byte[1], 0, 1);
 
             // A single SocketAsyncEventArgs reused across sockets of different address families must grow its
             // cached native address buffer to fit the larger family, not stay sized for whichever it saw first.
             (Socket first, Socket second) = ipv4First ? (ipv4Socket, ipv6Socket) : (ipv6Socket, ipv4Socket);
-            ReceiveOnce(first);
-            ReceiveOnce(second);
+            await ReceiveOnceAsync(first);
+            await ReceiveOnceAsync(second);
 
-            void ReceiveOnce(Socket listener)
+            async Task ReceiveOnceAsync(Socket listener)
             {
                 bool listenerIsIPv4 = listener.AddressFamily == AddressFamily.InterNetwork;
                 IPAddress any = listenerIsIPv4 ? IPAddress.Any : IPAddress.IPv6Any;
@@ -344,10 +342,10 @@ namespace System.Net.Sockets.Tests
 
                 using Socket sender = new Socket(listener.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
                 sender.Bind(new IPEndPoint(loopback, 0));
+                completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 bool pending = listener.ReceiveFromAsync(saea);
-                sender.SendTo(new byte[] { 1 }, new IPEndPoint(loopback, ((IPEndPoint)listener.LocalEndPoint).Port));
-                if (pending) Assert.True(completed.Wait(TimeoutMs), "Expected operation to complete within timeout");
-                completed.Reset();
+                await sender.SendToAsync(new byte[] { 1 }, new IPEndPoint(loopback, ((IPEndPoint)listener.LocalEndPoint).Port));
+                if (pending) await completed.Task.WaitAsync(TestSettings.PassingTestTimeout);
 
                 Assert.Equal(SocketError.Success, saea.SocketError);
                 Assert.Equal(1, saea.BytesTransferred);
@@ -552,9 +550,9 @@ namespace System.Net.Sockets.Tests
             Assert.Throws<ArgumentException>("endPoint", () => socket.EndReceiveFrom(iar, ref invalidEndPoint));
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Fact]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/54418", TestPlatforms.MacCatalyst)]
-        public void BeginReceiveFrom_RemoteEpIsReturnedWhenCompletedSynchronously()
+        public async Task BeginReceiveFrom_RemoteEpIsReturnedWhenCompletedSynchronously()
         {
             EndPoint anyEp = new IPEndPoint(IPAddress.Any, 0);
             EndPoint remoteEp = anyEp;
@@ -563,7 +561,7 @@ namespace System.Net.Sockets.Tests
             using Socket sender = CreateSocket();
             sender.BindToAnonymousPort(IPAddress.Loopback);
 
-            sender.SendTo(new byte[1], receiver.LocalEndPoint);
+            await sender.SendToAsync(new byte[1], receiver.LocalEndPoint);
 
             IAsyncResult iar = receiver.BeginReceiveFrom(new byte[1], 0, 1, SocketFlags.None, ref remoteEp, null, null);
             if (iar.CompletedSynchronously)

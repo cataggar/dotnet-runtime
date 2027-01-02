@@ -5,6 +5,7 @@ using System.Collections;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
@@ -66,7 +67,7 @@ namespace System.Net.Sockets
             if (OperatingSystem.IsWasi())
             {
                 // FIXME: Unify with unix after https://github.com/WebAssembly/wasi-libc/issues/537
-                blocking = false;
+                blocking = RuntimeFeature.IsMultithreadingSupported;
                 Interop.Error e;
                 // SAFETY: To be audited
                 unsafe

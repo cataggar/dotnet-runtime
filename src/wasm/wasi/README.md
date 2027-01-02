@@ -62,7 +62,7 @@ same runtime pack. This is experimental:
   pollables, such as those of generated bindings for WASI 0.2 interfaces.
 - `HttpResponseMessage.TrailingHeaders` is not set, as with WASI 0.2.
 
-[wazig](https://github.com/wazig-dev/wazig) works, since v1.0.0-beta.3. It can write a directory
+[wazig](https://github.com/wazig-dev/wazig) works, since v1.0.0-beta.4. It can write a directory
 with the layout of the WASI SDK, which contains the linker driver:
 
 ```
@@ -105,8 +105,34 @@ wasmtime serve -W exceptions=y -S p3,cli,http --dir . corerun
   can't wait for `Task.Delay`, for example.
 - [`bindings`](bindings/README.md) has a prototype of a source generator for WIT files that does. The
   [`wit-exports`](../../samples/wasm/wasi/wit-exports) sample uses it.
-- The C library can only wait for sockets in a blocking call. While `System.Net.Sockets` is used in one of several
-  calls, the others and the host only get a turn every 30 ms, or when there is an event.
+
+#### Threads
+
+With the cooperative threads of WASI 0.3, `Thread`, the thread pool and blocking calls work, such as `Task.Wait`, `lock` and
+the synchronous methods of `Socket`. They need a build of .NET for threads:
+
+```
+export WASI_SDK_PATH=<directory>/ WasmEnableThreads=true
+./build.sh -os wasi -subset clr.runtime+clr.corelib+clr.nativecorelib+clr.tools+libs+host.native -c Debug /p:WasmEnableThreads=true /p:WasiLinkerPath=<directory>/bin/wazig-linker
+```
+
+`<directory>` has to be one that `wazig wasi-sdk` wrote, because the WASI SDK only has these threads in an experimental
+sysroot with another ABI. Delete `artifacts` before you switch between the builds with and without threads.
+
+Publish the app with `/p:WasmEnableThreads=true` too, which implies WASI 0.3, and turn the threads on in Wasmtime:
+
+```
+wasmtime run -W exceptions=y,component-model-threading=y -S p3,http,max-fibers=1000 --dir . corerun <app>.dll
+```
+
+- Only one thread runs at a time, so an app doesn't get faster with more threads. `Environment.ProcessorCount` is 1.
+- Wasmtime ends an app that has more threads than `max-fibers`. By default, Wasmtime 51 only has room for about 60.
+- The host switches to another thread when one blocks or yields. The interpreter also yields in loops, so a loop that waits
+  for another thread doesn't block the app. Native code has to yield itself.
+- Other exports than `wasi:cli/run`, such as those of HTTP servers, need wazig v1.0.0-beta.6 or later. All exports run on
+  the main thread, one at a time. If one of them blocks, the host can't call another one until it has returned. So use
+  `async` methods there, or move the blocking calls to the thread pool.
+- ReadyToRun isn't supported.
 
 For more detailed WASI build and configuration guidance, see the [WASI build documentation](../../../docs/workflow/building/libraries/webassembly-instructions.md).
 

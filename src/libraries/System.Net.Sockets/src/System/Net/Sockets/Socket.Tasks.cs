@@ -184,6 +184,20 @@ namespace System.Net.Sockets
                             Debug.Assert(endPoint.Port == port);
                         }
 
+                        // Without IPv6 dual-mode, a single handle can't reach both families, so re-create the still-unconnected
+                        // handle for the family of this address, unless something else can depend on the handle.
+                        if (!OSSupportsIPv6DualMode &&
+                            !CanTryAddressFamily(address.AddressFamily) &&
+                            CanProceedWithMultiConnect &&
+                            !IsBound)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (!TryReplaceHandleForAddressFamily(address.AddressFamily))
+                            {
+                                throw new SocketException((int)SocketError.AddressFamilyNotSupported);
+                            }
+                        }
+
                         await ConnectAsync(endPoint, cancellationToken).ConfigureAwait(false);
                         return;
                     }

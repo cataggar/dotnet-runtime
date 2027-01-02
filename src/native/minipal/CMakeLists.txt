@@ -2,6 +2,10 @@ set(CMAKE_INCLUDE_CURRENT_DIR OFF)
 
 include(configure.cmake)
 
+if(FEATURE_MULTITHREADING)
+  add_compile_definitions(FEATURE_MULTITHREADING)
+endif()
+
 set(SOURCES
     conditionvariable.c
     cpufeatures.c

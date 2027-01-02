@@ -50,6 +50,8 @@ set "WASI_SDK_PATH=%WASM_TOOL_CACHE_RESULT%"
 
 :SetWasiToolchain
 set "CMAKE_TOOLCHAIN_FILE=%WASI_SDK_PATH%\share\cmake\wasi-sdk-p2.cmake"
+rem Threads need the component model of WASI 0.3.
+if /i "%WASM_ENABLE_THREADS%" == "true" set "CMAKE_TOOLCHAIN_FILE=%WASI_SDK_PATH%\share\cmake\wasi-sdk-p3.cmake"
 set "CLR_CMAKE_TARGET_OS=wasi"
 
 :ConfigureLauncher

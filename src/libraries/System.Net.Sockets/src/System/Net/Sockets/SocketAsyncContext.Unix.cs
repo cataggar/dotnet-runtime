@@ -549,7 +549,7 @@ namespace System.Net.Sockets
 
         internal readonly SafeSocketHandle _socket;
         private UnixHandleAsyncContext? _asyncContext;
-        private bool _isHandleNonBlocking = OperatingSystem.IsWasi(); // WASI sockets are always non-blocking, because we don't have another thread which could be blocked
+        private bool _isHandleNonBlocking = OperatingSystem.IsWasi(); // WASI sockets are always non-blocking, because their blocking operations couldn't be aborted
 
         // Socket.PreferInlineCompletions is an experimental API with internal access modifier.
         // DynamicDependency ensures the setter is available externally using reflection.
@@ -697,6 +697,7 @@ namespace System.Net.Sockets
             var operation = new AcceptOperation(this)
             {
                 SocketAddress = socketAddress,
+                AcceptedFileDescriptor = (IntPtr)(-1), // for when the operation is aborted before it's tried
             };
 
             PerformSyncOperation(operation, isRead: true, -1, observedSequenceNumber);

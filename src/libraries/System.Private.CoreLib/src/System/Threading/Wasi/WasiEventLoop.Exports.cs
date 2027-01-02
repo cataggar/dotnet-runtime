@@ -3,7 +3,6 @@
 
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
@@ -17,12 +16,6 @@ namespace System.Threading
     // can run the continuations of others, but only the export itself can return its result.
     internal static partial class WasiEventLoop
     {
-        // What an export returns to the host. Wait is combined with the waitable set.
-        private const int CallbackCodeExit = 0;
-        private const int CallbackCodeYield = 1;
-        private const int CallbackCodeWait = 2;
-        private const int CallbackCodeShift = 4;
-
         private const uint StatusReturned = 2;
         private const uint StatusMask = 0xF;
         private const int StatusShift = 4;
@@ -39,14 +32,12 @@ namespace System.Threading
         private static Export? s_waiter;
         private static int s_waitableSet;
         private static bool s_areWaitablesJoined;
+        private static DescriptorWait? s_descriptorWait;
         private static int s_timerSubtask;
         private static long s_timerDueTimeMs;
 
         // The export that runs the loop, unless the app waits in it with PollWasiEventLoopUntilResolved.
         private static Export? s_runningExport;
-
-        private static bool s_mainCanReturnToHost;
-        private static Task? s_asyncMain;
 
         /// <summary>
         /// Runs the event loop for an asynchronous export that has just started, until it has completed or has to wait.
@@ -80,61 +71,17 @@ namespace System.Threading
         {
             Export export = s_exports[WasiAsyncInterop.GetContext()];
             export.IsWaiting = false;
-            HandleEvent(export, eventCode, waitable, payload);
+
+            // The C library has to see the event before anything else uses the descriptors. What it waited for can also be
+            // ready without an event. Continuations only run after both, because they can cancel the other operation.
+            DescriptorWait? descriptorWait = s_descriptorWait;
+            if (descriptorWait is null || !descriptorWait.Finish(eventCode, waitable, payload))
+            {
+                HandleEvent(export, eventCode, waitable, payload);
+            }
+            descriptorWait?.InvokeReadyCallbacks();
+
             return RunExport(export);
-        }
-
-        /// <summary>Takes over an asynchronous Main, if the host of the runtime can return while it waits.</summary>
-        [DynamicDependency(nameof(AllowMainToReturnToHost))]
-        [DynamicDependency(nameof(StartMain))]
-        [DynamicDependency(nameof(ContinueMain))]
-        internal static bool TryContinueMainFromHost(Task task)
-        {
-            // Main can be called again by the app.
-            if (!s_mainCanReturnToHost || s_asyncMain is not null)
-            {
-                return false;
-            }
-
-            s_asyncMain = task;
-            return true;
-        }
-
-        // The host calls this before Main.
-        [UnmanagedCallersOnly(EntryPoint = "WasiEventLoop_AllowMainToReturnToHost")]
-        private static void AllowMainToReturnToHost()
-        {
-            s_mainCanReturnToHost = UsesWaitables;
-        }
-
-        // The host calls this when Main has returned. The result is 0 if Main wasn't asynchronous or its task has completed.
-        [StackTraceHidden]
-        [UnmanagedCallersOnly(EntryPoint = "WasiEventLoop_StartMain")]
-        private static int StartMain()
-        {
-            s_mainCanReturnToHost = false;
-            return s_asyncMain is null ? CallbackCodeExit : StartExport(s_asyncMain, ReturnMainResult, s_asyncMain);
-        }
-
-        // The result is 0 if the task of Main has completed. Environment.ExitCode is then the exit code.
-        [StackTraceHidden]
-        [UnmanagedCallersOnly(EntryPoint = "WasiEventLoop_ContinueMain")]
-        private static int ContinueMain(int eventCode, int waitable, uint payload)
-        {
-            return ContinueExport(eventCode, waitable, payload);
-        }
-
-        [StackTraceHidden]
-        private static void ReturnMainResult()
-        {
-            if (s_asyncMain is Task<int> taskWithExitCode)
-            {
-                Environment.ExitCode = taskWithExitCode.GetAwaiter().GetResult();
-            }
-            else
-            {
-                s_asyncMain!.GetAwaiter().GetResult();
-            }
         }
 
         [StackTraceHidden]
@@ -189,10 +136,6 @@ namespace System.Threading
             EndExport(export);
             return CallbackCodeExit;
         }
-
-        // How long the running export can block in a call of the C library. Nothing else needs the instance if there is only Main.
-        private static int GetMaxBlockingTimeMs(Export export) =>
-            s_exports.Count == 1 && export.ResultTask == s_asyncMain ? Timeout.Infinite : ExportQuantumMs;
 
         // Whether nothing happens until the next event.
         private static bool IsIdle => !s_waitablesCheckScheduled && ThreadPool.PendingWorkItemCount == 0;
@@ -249,7 +192,8 @@ namespace System.Threading
             }
         }
 
-        // Makes the waitable set contain everything that the loop waits for. Returns false if a timer is already due.
+        // Makes the waitable set contain everything that the loop waits for. Returns false if a timer is already due, or a
+        // descriptor is already ready.
         private static bool TryJoinWaitables()
         {
             if (s_waitableSet == 0)
@@ -268,7 +212,39 @@ namespace System.Threading
                 WasiAsyncInterop.JoinWaitableSet(holder.Waitable, s_waitableSet);
             }
             s_areWaitablesJoined = true;
-            return true;
+
+            return TryStartDescriptorWait();
+        }
+
+        private static bool TryStartDescriptorWait()
+        {
+            // An export that has just started can have used the descriptors, and there can be new operations to wait for.
+            if (s_descriptorWait is DescriptorWait previous)
+            {
+                previous.Finish(eventCode: 0, waitable: 0, payload: 0);
+                if (previous.IsAnyReady)
+                {
+                    previous.InvokeReadyCallbacks();
+                    return false;
+                }
+            }
+
+            s_descriptorHooks.RemoveAll(static hook => hook.IsDisposed);
+            (List<DescriptorHook> hooks, List<Interop.PollEvent> pollEvents) = GetPollEvents();
+            if (hooks.Count == 0)
+            {
+                return true;
+            }
+
+            var descriptorWait = new DescriptorWait(hooks, pollEvents);
+            if (descriptorWait.Start(s_waitableSet))
+            {
+                s_descriptorWait = descriptorWait;
+                return true;
+            }
+
+            descriptorWait.InvokeReadyCallbacks();
+            return false;
         }
 
         // The C library can't poll waitables that are in a set.
@@ -406,6 +382,74 @@ namespace System.Threading
                 WasiAsyncInterop.DropWaitableSet(export.WaitableSet);
             }
             export.WaitableSet = 0;
+        }
+
+        /// <summary>A wait for file descriptors that doesn't block. The C library adds what it waits for to a waitable set.</summary>
+        private sealed unsafe class DescriptorWait(List<DescriptorHook> hooks, List<Interop.PollEvent> pollEvents)
+        {
+            private nint _poll;
+
+            public bool IsAnyReady
+            {
+                get
+                {
+                    foreach (Interop.PollEvent pollEvent in pollEvents)
+                    {
+                        if (pollEvent.TriggeredEvents != Interop.PollEvents.POLLNONE)
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                }
+            }
+
+            /// <summary>Starts to wait. Returns false if a descriptor is already ready, and the wait has ended.</summary>
+            public bool Start(int waitableSet)
+            {
+                nint poll;
+                int ready;
+                fixed (Interop.PollEvent* pollEventsPtr = CollectionsMarshal.AsSpan(pollEvents))
+                {
+                    FailFastOnError(Interop.Sys.WasiStartPoll(pollEventsPtr, (uint)pollEvents.Count, waitableSet, &poll, &ready));
+                }
+
+                _poll = poll;
+                if (ready != 0)
+                {
+                    Finish(eventCode: 0, waitable: 0, payload: 0);
+                    return false;
+                }
+
+                return true;
+            }
+
+            /// <summary>Ends the wait, and returns whether the event belonged to it.</summary>
+            public bool Finish(int eventCode, int waitable, uint payload)
+            {
+                Debug.Assert(_poll != 0);
+
+                int handled;
+                fixed (Interop.PollEvent* pollEventsPtr = CollectionsMarshal.AsSpan(pollEvents))
+                {
+                    FailFastOnError(Interop.Sys.WasiFinishPoll(_poll, eventCode, waitable, payload, pollEventsPtr, &handled));
+                }
+
+                _poll = 0;
+                s_descriptorWait = null;
+                return handled != 0;
+            }
+
+            public void InvokeReadyCallbacks() => WasiEventLoop.InvokeReadyCallbacks(hooks, pollEvents);
+
+            private static void FailFastOnError(Interop.Error error)
+            {
+                if (error != Interop.Error.SUCCESS)
+                {
+                    Environment.FailFast("Can't wait for file descriptors: " + error);
+                }
+            }
         }
 
         private sealed class Export(int id, Task resultTask, Action? returnResult, Task completionTask)

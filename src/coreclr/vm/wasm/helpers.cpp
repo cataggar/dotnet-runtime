@@ -747,11 +747,35 @@ void InvokeCalliStub(PCODE ftn, InterpreterCalliCookie cookie, int8_t *pArgs, in
     }
 }
 
+#if defined(TARGET_WASI) && defined(FEATURE_MULTITHREADING)
+// While a native function waits for the host, other threads can run. The stack pointer and the base of the thread-local
+// storage are globals of the module, so they can belong to another thread afterwards. The C library restores them in its own
+// functions, but not when managed code calls an import of the component directly.
+extern "C" __attribute__((naked)) void InvokeUnmanagedCalliAndRestoreThread(PCODE ftn, int8_t *pArgs, int8_t *pRet, InterpreterCalliCookie cookie)
+{
+    asm(".globaltype __tls_base, i32\n"
+        "global.get __stack_pointer\n"
+        "global.get __tls_base\n"
+        "local.get 0\n"  /* ftn */
+        "local.get 1\n"  /* pArgs */
+        "local.get 2\n"  /* pRet */
+        "local.get 3\n"  /* cookie */
+        "call_indirect (i32, i32, i32) -> ()\n"
+        "global.set __tls_base\n"
+        "global.set __stack_pointer\n"
+        "return");
+}
+#endif // TARGET_WASI && FEATURE_MULTITHREADING
+
 void InvokeUnmanagedCalli(PCODE ftn, InterpreterCalliCookie cookie, int8_t *pArgs, int8_t *pRet)
 {
     _ASSERTE(ftn != (PCODE)NULL);
     _ASSERTE(cookie != NULL);
+#if defined(TARGET_WASI) && defined(FEATURE_MULTITHREADING)
+    InvokeUnmanagedCalliAndRestoreThread(ftn, pArgs, pRet, cookie);
+#else
     (cookie)(ftn, pArgs, pRet);
+#endif
 }
 
 void InvokeDelegateInvokeMethod(MethodDesc *pMDDelegateInvoke, int8_t *pArgs, int8_t *pRet, PCODE target, Object** pContinuationRet)

@@ -353,7 +353,7 @@ namespace System.Net.Sockets.Tests
             }, maxAttempts: 10, retryWhen: e => e is XunitException);
         }
 
-        [ConditionalFact(typeof(PlatformDetection), nameof(PlatformDetection.IsMultithreadingSupported))]
+        [Fact]
         public async Task AcceptReceive_Success()
         {
             if (!SupportsAcceptReceive)
@@ -370,8 +370,8 @@ namespace System.Net.Sockets.Tests
             var acceptTask = AcceptAsync(listener, 1);
 
             using Socket sender = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            sender.Connect(listenerEndpoint);
-            sender.Send(new byte[] { 42 });
+            await sender.ConnectAsync(listenerEndpoint);
+            await sender.SendAsync(new byte[] { 42 });
 
             (_, byte[] recvBuffer) = await acceptTask;
             AssertExtensions.SequenceEqual(new byte[] { 42 }, recvBuffer);

@@ -134,6 +134,7 @@ namespace System.Threading
                                 }
 
                                 _state = QueueState.Waiting;
+                                asyncContext.OnWaiting();
                                 goto case QueueState.Waiting;
 
                             case QueueState.Waiting:
@@ -295,6 +296,7 @@ namespace System.Threading
                             else
                             {
                                 _state = QueueState.Waiting;
+                                node.AssociatedContext.OnWaiting();
                                 return QueueResult.Pending;
                             }
                         }
@@ -441,6 +443,9 @@ namespace System.Threading
                 return aborted;
             }
         }
+
+        // Called when a queue has started to wait, for a poll thread that needs to know which events to wait for.
+        partial void OnWaiting();
 
         private OperationQueue _readQueue;
         private OperationQueue _writeQueue;

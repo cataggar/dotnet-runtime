@@ -54,9 +54,13 @@ else() # WASI
         pal_networkstatistics_wasm.c
         pal_process_wasi.c
         pal_signal_wasm.c
-        pal_threading_wasi.c
         pal_uid_wasi.c
     )
+    if (FEATURE_MULTITHREADING)
+        list (APPEND NATIVE_SOURCES pal_threading.c)
+    else()
+        list (APPEND NATIVE_SOURCES pal_threading_wasi.c)
+    endif()
 endif()
 
 if (CLR_CMAKE_TARGET_APPLE OR CLR_CMAKE_TARGET_ANDROID OR CLR_CMAKE_TARGET_BROWSER OR CLR_CMAKE_TARGET_WASI OR CLR_CMAKE_TARGET_OPENBSD OR CLR_CMAKE_TARGET_HAIKU OR CLR_CMAKE_TARGET_OPENHARMONY)

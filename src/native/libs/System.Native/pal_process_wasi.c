@@ -19,6 +19,23 @@
 #include <unistd.h>
 #include <wasi/wasip2.h>
 
+#ifdef __wasip3__
+// This header only has declarations for WASI 0.2, but the C library for WASI 0.3 has this function as well.
+typedef struct
+{
+    uint8_t* ptr;
+    size_t len;
+} wasip2_string_t;
+
+typedef struct
+{
+    wasip2_string_t* ptr;
+    size_t len;
+} wasip2_list_string_t;
+
+extern void environment_get_arguments(wasip2_list_string_t* ret);
+#endif // __wasip3__
+
 #include <minipal/getexepath.h>
 
 int32_t SystemNative_ForkAndExecProcess(const char* filename,
