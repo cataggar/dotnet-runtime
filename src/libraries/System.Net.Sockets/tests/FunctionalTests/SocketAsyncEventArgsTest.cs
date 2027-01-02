@@ -433,9 +433,9 @@ namespace System.Net.Sockets.Tests
         [SkipOnPlatform(TestPlatforms.Wasi, "Wasi doesn't support FastOpen")]
         public async Task ConnectAsync_WithData_OK(bool useFastOpen, int size)
         {
-            if (useFastOpen && PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)
+            if (useFastOpen && (PlatformDetection.IsWasi || (PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)))
             {
-                // Old Windows versions do not support fast open and SetSocketOption fails with error.
+                // WASI and old Windows versions do not support fast open and SetSocketOption fails with error.
                 throw new SkipTestException("TCP fast open is not supported");
             }
 
@@ -529,9 +529,9 @@ namespace System.Net.Sockets.Tests
         [InlineData(true, 10_000)]      // This should be too big to fit completely to first packet.
         public async Task Connect_WithData_OK(bool useFastOpen, int size)
         {
-            if (useFastOpen && PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)
+            if (useFastOpen && (PlatformDetection.IsWasi || (PlatformDetection.IsWindows && !PlatformDetection.IsWindows10OrLater)))
             {
-                // Old Windows versions do not support fast open and SetSocketOption fails with error.
+                // WASI and old Windows versions do not support fast open and SetSocketOption fails with error.
                 throw new SkipTestException("TCP fast open is not supported");
             }
 
@@ -540,7 +540,9 @@ namespace System.Net.Sockets.Tests
                 listen.Bind(new IPEndPoint(IPAddress.Loopback, 0));
                 listen.Listen();
 
-                var client = new Socket(SocketType.Stream, ProtocolType.Tcp);
+                var client = PlatformDetection.IsWasi // doesn't support DualMode
+                    ? new Socket(listen.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                    : new Socket(SocketType.Stream, ProtocolType.Tcp);
                 if (useFastOpen)
                 {
                     listen.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.FastOpen, 1);
@@ -1273,7 +1275,7 @@ namespace System.Net.Sockets.Tests
     {
         internal static void Connect(this Socket socket, EndPoint ep, Memory<byte> buffer, int timeout)
         {
-            Assert.False(OperatingSystem.IsWasi()); // wait below requires threading
+            Assert.True(PlatformDetection.IsMultithreadingSupported); // wait below requires threading
 
             var re = new ManualResetEventSlim();
             var saea = new SocketAsyncEventArgs();

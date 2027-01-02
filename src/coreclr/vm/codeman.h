@@ -1131,6 +1131,7 @@ class RangeSectionMap
     static constexpr uintptr_t bitsPerLevel = 8;
 #endif
 
+    DAC_ALIGNAS(TADDR)
     BYTE _topLevelData[sizeof(RangeSectionTopLevel)];
     RangeSectionTopLevel &GetTopLevel()
     {
@@ -1676,6 +1677,7 @@ struct cdac_data<RangeSectionMap>
 
 struct RangeSectionMapData
 {
+    DAC_ALIGNAS(RangeSectionMap)
     BYTE Data[sizeof(RangeSectionMap)];
 };
 

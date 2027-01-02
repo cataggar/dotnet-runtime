@@ -251,6 +251,7 @@ namespace System.Net.Sockets.Tests
         [InlineData(false)]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/73536", TestPlatforms.iOS | TestPlatforms.tvOS)]
         [ActiveIssue("https://github.com/dotnet/runtime/issues/80169", typeof(PlatformDetection), nameof(PlatformDetection.IsApplePlatform))]
+        [SkipOnPlatform(TestPlatforms.Wasi, "WASI can't abort a connection (no SO_LINGER), so the peer sees a graceful close instead")]
         public async Task SendFileGetsCanceledByDispose(bool owning)
         {
             // Aborting sync operations for non-owning handles is not supported on Unix.

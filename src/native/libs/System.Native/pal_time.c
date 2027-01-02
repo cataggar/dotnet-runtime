@@ -189,8 +189,8 @@ double SystemNative_GetCpuUtilization(ProcessCpuInformation* previousCpuInfo)
 
     return cpuUtilization;
 #else
+    // WASI doesn't report the CPU time of the process.
     (void)previousCpuInfo; // unused
-    assert(false);
     return 0;
 #endif
 }

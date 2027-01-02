@@ -579,6 +579,12 @@ else()
             add_link_options(-lwasi-emulated-process-clocks)
             add_link_options(-lwasi-emulated-signal)
             add_link_options(-lwasi-emulated-mman)
+
+            if(FEATURE_MULTITHREADING)
+                # Cooperative threads of the component model. This makes thread-local variables separate for each thread.
+                add_compile_options(-pthread)
+                add_link_options(-pthread)
+            endif()
         endif()
     endif()
 endif()

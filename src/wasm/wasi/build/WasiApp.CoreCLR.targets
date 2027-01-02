@@ -74,6 +74,7 @@
     <WasmBuildNative>false</WasmBuildNative>
     <WasmSingleFileBundle Condition="'$(WasmSingleFileBundle)' == ''">false</WasmSingleFileBundle>
     <!-- The version of WASI that the host is a component for: 0.2, or 0.3, which is experimental. -->
+    <WasiVersion Condition="'$(WasiVersion)' == '' and '$(WasmEnableThreads)' == 'true'">0.3</WasiVersion>
     <WasiVersion Condition="'$(WasiVersion)' == ''">0.2</WasiVersion>
     <!-- WasiLinkerPath: a compiler driver that accepts the options of clang++, for the last link step. The default is the
          clang++ of the wasi-sdk. Its linker can't make a WASI 0.3 component of the runtime pack, which is compiled for
@@ -108,6 +109,8 @@
   <Target Name="_WasiCoreCLRValidateReadyToRun"
           BeforeTargets="_WasiGenerateAppBundle"
           Condition="'$(PublishReadyToRun)' == 'true'">
+    <Error Condition="'$(WasmEnableThreads)' == 'true'"
+           Text="CoreCLR ReadyToRun publishing for wasi-wasm doesn't support WasmEnableThreads." />
     <Error Condition="'$(PublishReadyToRunComposite)' != 'true'"
            Text="CoreCLR ReadyToRun publishing for wasi-wasm requires PublishReadyToRunComposite=true." />
     <Error Condition="'$(PublishReadyToRunContainerFormat)' != 'wasm'"
@@ -237,6 +240,8 @@
            Text="$(_ToolchainMissingErrorMessage) The wasi-sdk is required to link the CoreCLR-WASI host." />
     <Error Condition="'$(WasiVersion)' != '0.2' and '$(WasiVersion)' != '0.3'"
            Text="WasiVersion is '$(WasiVersion)', but only 0.2 and 0.3 are supported." />
+    <Error Condition="'$(WasmEnableThreads)' == 'true' and '$(WasiVersion)' != '0.3'"
+           Text="WasmEnableThreads requires WasiVersion 0.3, because the threads are those of the component model." />
     <Error Condition="'$(WasiVersion)' == '0.3' and '$(WasiLinkerPath)' == ''"
            Text="WasiVersion 0.3 requires %24(WasiLinkerPath), because the linker of the wasi-sdk can't link the runtime pack into a WASI 0.3 component. See src/wasm/wasi/README.md in dotnet/runtime." />
 
@@ -259,6 +264,8 @@
       <_WasiRelinkLinkRsp>$(_WasiRelinkObjDir)link.rsp</_WasiRelinkLinkRsp>
       <_WasiRelinkOptFlag Condition="'$(Configuration)' == 'Debug'">-O1</_WasiRelinkOptFlag>
       <_WasiRelinkOptFlag Condition="'$(_WasiRelinkOptFlag)' == ''">-O2</_WasiRelinkOptFlag>
+      <_WasiRelinkCompileTarget>--target=wasm32-unknown-wasip2</_WasiRelinkCompileTarget>
+      <_WasiRelinkCompileTarget Condition="'$(WasmEnableThreads)' == 'true'">--target=wasm32-wasip3</_WasiRelinkCompileTarget>
     </PropertyGroup>
 
     <MakeDir Directories="$(_WasiRelinkObjDir)" />
@@ -347,7 +354,8 @@
           Condition="'@(_WasiGeneratedRelinkSource)' != ''">
     <!-- 2. Compile the per-app sources with the wasi-sdk clang. -->
     <ItemGroup>
-      <_WasiRelinkCompileFlags Include="--target=wasm32-unknown-wasip2" />
+      <_WasiRelinkCompileFlags Include="$(_WasiRelinkCompileTarget)" />
+      <_WasiRelinkCompileFlags Include="-pthread" Condition="'$(WasmEnableThreads)' == 'true'" />
       <_WasiRelinkCompileFlags Include="--sysroot=&quot;$(_WasiSysroot.Replace('\','/'))&quot;" />
       <_WasiRelinkCompileFlags Include="$(_WasiRelinkOptFlag)" />
       <_WasiRelinkCompileFlags Include="-DNDEBUG" Condition="'$(Configuration)' != 'Debug'" />
@@ -379,7 +387,8 @@
       <_WasiRelinkUserCompileRsp>$(_WasiRelinkObjDir)compile-user.rsp</_WasiRelinkUserCompileRsp>
     </PropertyGroup>
     <ItemGroup Condition="'@(_WasiRelinkNativeSource)' != ''">
-      <_WasiRelinkUserCompileFlags Include="--target=wasm32-unknown-wasip2" />
+      <_WasiRelinkUserCompileFlags Include="$(_WasiRelinkCompileTarget)" />
+      <_WasiRelinkUserCompileFlags Include="-pthread" Condition="'$(WasmEnableThreads)' == 'true'" />
       <_WasiRelinkUserCompileFlags Include="--sysroot=&quot;$(_WasiSysroot.Replace('\','/'))&quot;" />
       <_WasiRelinkUserCompileFlags Include="$(_WasiRelinkOptFlag)" />
       <_WasiRelinkUserCompileFlags Include="-DNDEBUG" Condition="'$(Configuration)' == 'Release'" />
@@ -462,6 +471,7 @@
     <ItemGroup>
       <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.2'" Include="--target=wasm32-unknown-wasip2" />
       <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.3'" Include="--target=wasm32-wasip3" />
+      <_WasiRelinkLinkFlags Condition="'$(WasmEnableThreads)' == 'true'" Include="-pthread" />
       <!-- As a reactor, the C library doesn't export its own wasi:cli/run. -->
       <_WasiRelinkLinkFlags Condition="'$(_WasiRelinkAsyncRun)' == 'true'" Include="-mexec-model=reactor" />
       <_WasiRelinkLinkFlags Condition="'$(_WasiRelinkAsyncRun)' == 'true'" Include="&quot;-Wl,--export=[async-lift]wasi:cli/run@0.3.0#run&quot;" />
@@ -504,8 +514,10 @@
       <_WasiRelinkLinkFlags Include="@(_WasiHostLibsPre->'&quot;%(Identity)&quot;');@(_WasiRelinkObject->'&quot;%(Identity)&quot;');@(_WasiHostLibsAfterObjects->'&quot;%(Identity)&quot;')" />
       <_WasiRelinkLinkFlags Condition="'$(WasiVersion)' == '0.2'" Include="-lstdc++" />
       <!-- The C++ ABI has to match the runtime pack, so use the same libraries as for WASI 0.2. -->
-      <_WasiRelinkCxxLibrary Condition="'$(WasiVersion)' == '0.3'" Include="libc++.a;libc++abi.a;libunwind.a" />
+      <_WasiRelinkCxxLibrary Condition="'$(WasiVersion)' == '0.3' and '$(WasmEnableThreads)' != 'true'" Include="libc++.a;libc++abi.a;libunwind.a" />
       <_WasiRelinkLinkFlags Include="@(_WasiRelinkCxxLibrary->'&quot;$(_WasiSysroot)/lib/wasm32-wasip2/eh/%(Identity)&quot;')" />
+      <!-- With threads, the linker driver has to provide C++ libraries that were built for them. -->
+      <_WasiRelinkLinkFlags Condition="'$(WasmEnableThreads)' == 'true'" Include="-lc++ -lc++abi" />
       <_WasiRelinkLinkFlags Include="@(_WasiHostLibsPost->'&quot;%(Identity)&quot;')" />
       <_WasiRelinkLinkFlags Include="-o &quot;$(_WasiRelinkOutput.Replace('\','/'))&quot;" />
     </ItemGroup>
@@ -574,6 +586,7 @@
       <WasmRunWasmtimeScriptPath Condition="'$(WasmRunWasmtimeScriptPath)' == ''">$(WasmAppDir)run-wasmtime.sh</WasmRunWasmtimeScriptPath>
       <_WasmtimeFlags>-W exceptions=y -S http</_WasmtimeFlags>
       <_WasmtimeFlags Condition="'$(WasiVersion)' == '0.3'">-W exceptions=y -S p3,http</_WasmtimeFlags>
+      <_WasmtimeFlags Condition="'$(WasmEnableThreads)' == 'true'">-W component-model-threading=y -S max-fibers=1000 $(_WasmtimeFlags)</_WasmtimeFlags>
       <_ScriptContent Condition="'$(WasmSingleFileBundle)' == 'true'">wasmtime run $([System.IO.Path]::GetFileNameWithoutExtension($(WasmMainAssemblyFileName))).wasm $*</_ScriptContent>
       <_ScriptContent Condition="'$(WasmSingleFileBundle)' != 'true'">cd managed &amp;&amp; wasmtime run $(_WasmtimeFlags) --dir . corerun $(WasmMainAssemblyFileName) $*</_ScriptContent>
     </PropertyGroup>

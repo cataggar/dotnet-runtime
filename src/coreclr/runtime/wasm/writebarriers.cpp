@@ -13,7 +13,8 @@
 #include "gcheaputilities.h"
 #endif // FEATURE_NATIVEAOT
 
-#ifdef FEATURE_MULTITHREADING
+// The threads of WASI are cooperative: another one only runs when a thread blocks, which a write barrier doesn't.
+#if defined(FEATURE_MULTITHREADING) && !defined(TARGET_WASI)
 #error The current assembly implementation of write barriers assumes single-threaded Wasm
 #endif
 

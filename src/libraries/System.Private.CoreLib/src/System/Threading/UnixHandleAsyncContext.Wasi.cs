@@ -418,6 +418,10 @@ namespace System.Threading
             return pollableHandles;
         }
 
+#if FEATURE_MULTITHREADING
+        partial void OnWaiting() => WasiEventLoop.NotifyDescriptorEventsChanged();
+#endif
+
         // Only wait for directions that have a pending operation, for the same reason as in BeforePollHook.
         private static PollEvent GetDescriptorEvents(object? state)
         {
@@ -470,10 +474,25 @@ namespace System.Threading
         {
             try
             {
+#if FEATURE_MULTITHREADING
+                // The poll thread must not run callbacks, because they can block. ProcessInlineOrGet makes the queue stop
+                // waiting, so the next poll doesn't return the same events again before the thread pool handles them.
+                bool isError = (events & Sys.HandleEvents.Error) != 0;
+                if (isError || (events & Sys.HandleEvents.Read) != 0)
+                {
+                    _readQueue.ProcessInlineOrGet()?.ProcessOnThreadPool();
+                }
+
+                if (isError || (events & Sys.HandleEvents.Write) != 0)
+                {
+                    _writeQueue.ProcessInlineOrGet()?.ProcessOnThreadPool();
+                }
+#else
                 using (ExecutionContext.SuppressFlow())
                 {
                     HandleEventsInline(events);
                 }
+#endif
             }
             catch (Exception e)
             {

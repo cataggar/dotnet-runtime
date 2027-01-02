@@ -103,6 +103,22 @@ static unsigned int s_domain_id = 0;
 static bool s_can_return_to_host = false;
 static int32_t s_callback_code = 0;
 
+#ifdef __wasi_cooperative_threads__
+// The C library gives each call from the host a stack and thread-local storage with this function. The component linker adds
+// the calls. Without it, an export would use those of the thread that ran last.
+extern "C" void __wasm_task_hook(int32_t event) __attribute__((weak));
+
+static bool can_host_call_exports()
+{
+    return __wasm_task_hook != nullptr;
+}
+#else
+static bool can_host_call_exports()
+{
+    return true;
+}
+#endif
+
 static void log_error_info(const char* line)
 {
     std::fprintf(stderr, "%s\n", line);
@@ -376,6 +392,12 @@ int main(int argc, char* argv[])
 // which can happen without Main having run.
 extern "C" bool WasiHost_InitializeRuntime(const char* assembly_path)
 {
+    if (!can_host_call_exports())
+    {
+        std::fprintf(stderr, "With threads, a component with exports other than wasi:cli/run needs wazig v1.0.0-beta.6 or later.\n");
+        return false;
+    }
+
     return s_host_handle != nullptr || initialize_runtime(pal::get_absolute_path(assembly_path));
 }
 
@@ -388,7 +410,7 @@ extern "C" int32_t wasihost_run_callback(int32_t event_code, int32_t waitable, u
 
 extern "C" int32_t wasihost_run()
 {
-    s_can_return_to_host = true;
+    s_can_return_to_host = can_host_call_exports();
 
     // This gets the arguments and calls main, which only returns if it has failed or if the app has to wait.
     int result = __main_void();

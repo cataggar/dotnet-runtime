@@ -45,8 +45,8 @@ namespace System.Net.Sockets
 
         // When the socket is created it will be in blocking mode. We'll only be able to Accept or Connect,
         // so we need to handle one of these cases at a time.
-        private bool _willBlock = !OperatingSystem.IsWasi(); // Desired state of the socket from the user.
-        private bool _willBlockInternal = !OperatingSystem.IsWasi(); // Actual state of the socket.
+        private bool _willBlock = RuntimeFeature.IsMultithreadingSupported; // Desired state of the socket from the user.
+        private bool _willBlockInternal = RuntimeFeature.IsMultithreadingSupported; // Actual state of the socket.
         private bool _isListening;
 
         // Our internal state doesn't automatically get updated after a non-blocking connect
@@ -552,12 +552,12 @@ namespace System.Net.Sockets
         {
             get
             {
-                if (OperatingSystem.IsWasi()) throw new PlatformNotSupportedException(); // TODO https://github.com/dotnet/runtime/issues/137564
+                if (!RuntimeFeature.IsMultithreadingSupported) throw new PlatformNotSupportedException(); // TODO https://github.com/dotnet/runtime/issues/137564
                 return (int)GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReceiveTimeout)!;
             }
             set
             {
-                if (OperatingSystem.IsWasi()) throw new PlatformNotSupportedException(); // TODO https://github.com/dotnet/runtime/issues/137564
+                if (!RuntimeFeature.IsMultithreadingSupported) throw new PlatformNotSupportedException(); // TODO https://github.com/dotnet/runtime/issues/137564
                 ArgumentOutOfRangeException.ThrowIfLessThan(value, -1);
                 if (value == -1)
                 {
@@ -572,13 +572,13 @@ namespace System.Net.Sockets
         {
             get
             {
-                if (OperatingSystem.IsWasi()) throw new PlatformNotSupportedException(); // TODO https://github.com/dotnet/runtime/issues/137564
+                if (!RuntimeFeature.IsMultithreadingSupported) throw new PlatformNotSupportedException(); // TODO https://github.com/dotnet/runtime/issues/137564
                 return (int)GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.SendTimeout)!;
             }
 
             set
             {
-                if (OperatingSystem.IsWasi()) throw new PlatformNotSupportedException(); // TODO https://github.com/dotnet/runtime/issues/137564
+                if (!RuntimeFeature.IsMultithreadingSupported) throw new PlatformNotSupportedException(); // TODO https://github.com/dotnet/runtime/issues/137564
                 ArgumentOutOfRangeException.ThrowIfLessThan(value, -1);
                 if (value == -1)
                 {
@@ -964,7 +964,10 @@ namespace System.Net.Sockets
             ExceptionDispatchInfo? lastex = null;
             foreach (IPAddress address in addresses)
             {
-                if (CanTryAddressFamily(address.AddressFamily))
+                // Without IPv6 dual-mode, a single handle can't reach both families, so re-create the still-unconnected
+                // handle for the family of this address, unless something else can depend on the handle.
+                if (CanTryAddressFamily(address.AddressFamily) ||
+                    (!OSSupportsIPv6DualMode && CanProceedWithMultiConnect && !IsBound && TryReplaceHandleForAddressFamily(address.AddressFamily)))
                 {
                     try
                     {
