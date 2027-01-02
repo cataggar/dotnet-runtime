@@ -30,6 +30,8 @@ internal static class CanonicalAbi
                 return 2;
             case PrimitiveType { Kind: PrimitiveKind.U64 or PrimitiveKind.S64 or PrimitiveKind.F64 }:
                 return 8;
+            case ListType { Length: not null } list:
+                return GetAlignment(list.Element);
             case TupleType tuple:
                 return GetRecordAlignment(tuple.Elements);
             case OptionType option:
@@ -51,7 +53,9 @@ internal static class CanonicalAbi
     {
         switch (type)
         {
-            case PrimitiveType { Kind: PrimitiveKind.String } or ListType:
+            case ListType { Length: int length } list:
+                return length * GetSize(list.Element);
+            case PrimitiveType { Kind: PrimitiveKind.String } or ListType or MapType:
                 return 8;
             case TupleType tuple:
                 return GetFieldOffsets(tuple.Elements)[tuple.Elements.Count];
@@ -145,7 +149,14 @@ internal static class CanonicalAbi
             case PrimitiveType { Kind: PrimitiveKind.F64 }:
                 flat.Add(CoreType.F64);
                 break;
-            case PrimitiveType { Kind: PrimitiveKind.String } or ListType:
+            case ListType { Length: int length } list:
+                // More values than these are never passed flat.
+                for (int i = 0; i < length && i <= MaxFlatParameters; i++)
+                {
+                    Flatten(list.Element, flat);
+                }
+                break;
+            case PrimitiveType { Kind: PrimitiveKind.String } or ListType or MapType:
                 flat.Add(CoreType.I32);
                 flat.Add(CoreType.I32);
                 break;
@@ -231,6 +242,9 @@ internal static class CanonicalAbi
         {
             case ListType list:
                 FindChannels(list.Element, channels);
+                break;
+            case MapType map:
+                FindChannels(map.Value, channels);
                 break;
             case OptionType option:
                 FindChannels(option.Element, channels);

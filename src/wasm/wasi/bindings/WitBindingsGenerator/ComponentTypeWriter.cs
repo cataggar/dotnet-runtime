@@ -12,46 +12,66 @@ namespace Microsoft.Interop.Wit;
 /// </summary>
 internal static class ComponentTypeWriter
 {
-    public static string Write(ResolvedWorld resolved)
+    public static string Write(ResolvedWorld resolved, WitResolver resolver)
     {
         WitWorld world = resolved.World;
         var builder = new StringBuilder();
-        builder.Append("package ").Append(world.Package.Id).Append(";\n");
+        builder.Append("package ").Append(GetPackageName(world.Package)).Append(";\n");
 
-        WitInterface[] interfaces = [.. resolved.ImportedInterfaces.Concat(resolved.ExportedInterfaces).Distinct()];
-        foreach (WitInterface @interface in interfaces.Where(@interface => !@interface.IsInline && @interface.Package == world.Package))
+        WitInterface[] interfaces = [.. resolved.ImportedInterfaces.Concat(resolved.ExportedInterfaces).Where(static @interface => !@interface.HasPlainName).Concat(resolved.Originals).Distinct()];
+        foreach (WitInterface @interface in interfaces.Where(@interface => @interface.Package == world.Package))
         {
             AppendInterface(builder, @interface);
         }
 
         builder.Append("world %").Append(world.Name).Append(" {\n");
-        AppendReferences(builder, "import", resolved.ImportedInterfaces);
+        AppendReferences(builder, "import", resolved.ImportedInterfaces, world.Package);
+
+        // The included worlds can be in other packages, where the names of interfaces can mean something else.
+        var usedNames = new HashSet<string>();
         foreach (WitWorld declaring in resolved.AllWorlds)
         {
-            // Names in the text of another package can refer to its interfaces.
-            if (declaring.Package != world.Package && declaring.Uses.Any(static use => use.Target.Package is null))
+            foreach (UseDeclaration use in declaring.Uses)
             {
-                throw new WitError("Worlds of other packages that use types of their own package can't be included", declaring.Source, 0);
+                string[] names = [.. use.Names.Where(name => usedNames.Add(name.Alias)).Select(static name => name.Name == name.Alias ? "%" + name.Name : $"%{name.Name} as %{name.Alias}")];
+                if (names.Length > 0)
+                {
+                    builder.Append("use ").Append(GetReference(resolver.FindInterface(use.Target, declaring), world.Package)).Append(".{").Append(string.Join(", ", names)).Append("};\n");
+                }
             }
 
-            foreach ((int start, int end) in declaring.Declarations)
+            foreach ((int start, int end) in declaring.TypeDeclarations)
             {
                 AppendText(builder, declaring.Source.Text, start, end);
             }
         }
-        AppendReferences(builder, "export", resolved.ExportedInterfaces);
+
+        foreach ((WitWorld owner, WorldItem item, string name) in resolved.NamedItems)
+        {
+            builder.Append(item.IsExport ? "export %" : "import %").Append(name).Append(": ");
+            if (item.Reference is null)
+            {
+                AppendText(builder, owner.Source.Text, item.Start, item.End);
+            }
+            else
+            {
+                builder.Append(GetReference(resolver.FindInterface(item.Reference, owner), world.Package)).Append(";\n");
+            }
+        }
+
+        AppendReferences(builder, "export", resolved.ExportedInterfaces, world.Package);
         builder.Append("}\n");
 
         // Linkers for WASI 0.3 have its packages. Some don't expect other definitions of them
         // (https://github.com/wazig-dev/wazig/issues/425).
-        foreach (IGrouping<WitPackage, WitInterface> package in interfaces.Where(@interface => !@interface.IsInline && @interface.Package != world.Package).GroupBy(static @interface => @interface.Package))
+        foreach (IGrouping<WitPackage, WitInterface> package in interfaces.Where(@interface => @interface.Package != world.Package).GroupBy(static @interface => @interface.Package))
         {
             if (package.Key.Namespace == "wasi" && package.Key.Version?.StartsWith("0.3.", System.StringComparison.Ordinal) == true)
             {
                 continue;
             }
 
-            builder.Append("package ").Append(package.Key.Id).Append(" {\n");
+            builder.Append("package ").Append(GetPackageName(package.Key)).Append(" {\n");
             foreach (WitInterface @interface in package)
             {
                 AppendInterface(builder, @interface);
@@ -62,11 +82,22 @@ internal static class ComponentTypeWriter
         return builder.ToString();
     }
 
-    private static void AppendReferences(StringBuilder builder, string direction, List<WitInterface> interfaces)
+    private static string GetPackageName(WitPackage package) => $"{Escape(package.Namespace)}:{Escape(package.Name)}{(package.Version is null ? "" : "@" + package.Version)}";
+
+    // A package can't refer to itself.
+    private static string GetReference(WitInterface @interface, WitPackage package) => @interface.Package == package ? "%" + @interface.Name :
+        $"{Escape(@interface.Package.Namespace)}:{Escape(@interface.Package.Name)}/{Escape(@interface.Name)}{(@interface.Package.Version is null ? "" : "@" + @interface.Package.Version)}";
+
+    private static string Escape(string name) => name is "as" or "async" or "bool" or "borrow" or "char" or "constructor" or "enum" or "error-context"
+        or "export" or "f32" or "f64" or "flags" or "from" or "func" or "future" or "get" or "import" or "include" or "interface" or "list" or "map"
+        or "option" or "own" or "package" or "record" or "resource" or "result" or "s16" or "s32" or "s64" or "s8" or "set" or "static" or "stream"
+        or "string" or "tuple" or "type" or "u16" or "u32" or "u64" or "u8" or "use" or "variant" or "with" or "world" ? "%" + name : name;
+
+    private static void AppendReferences(StringBuilder builder, string direction, List<WitInterface> interfaces, WitPackage package)
     {
-        foreach (WitInterface @interface in interfaces.Where(static @interface => !@interface.IsInline))
+        foreach (WitInterface @interface in interfaces.Where(static @interface => !@interface.HasPlainName))
         {
-            builder.Append(direction).Append(' ').Append(@interface.Id).Append(";\n");
+            builder.Append(direction).Append(' ').Append(GetReference(@interface, package)).Append(";\n");
         }
     }
 

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 
@@ -10,7 +11,7 @@ namespace Microsoft.Interop.Wit;
 
 /// <summary>
 /// Writes the C# code for a world. It has the types, the signatures and one small class for the layout of each type.
-/// Everything else is in Runtime/WitRuntime.cs.
+/// Everything else is in the files in Runtime.
 /// </summary>
 internal sealed class CSharpEmitter
 {
@@ -18,7 +19,10 @@ internal sealed class CSharpEmitter
     private const string EntryPoint = "[global::System.Runtime.InteropServices.UnmanagedCallersOnly(EntryPoint = \"";
 
     private readonly ResolvedWorld _resolved;
+    private readonly WitResolver _resolver;
     private readonly HashSet<string> _packagesWithVersions;
+    private readonly Dictionary<(WitScope, bool), Binding> _bindings = [];
+    private readonly HashSet<string> _bindingNames = new(StringComparer.Ordinal);
     private readonly List<(string Name, string Text)> _files = [];
     private readonly CodeWriter _imports = new();
     private readonly CodeWriter _exports = new();
@@ -30,19 +34,28 @@ internal sealed class CSharpEmitter
     private readonly Dictionary<ResourceDefinition, string> _exportedResourceIndexImports = [];
     private int _importCount;
     private int _exportCount;
+    private bool _usesErrorContext;
 
     // The function whose types are converted now. Its name is a part of the names of the functions for its streams and futures.
     private Binding _binding = null!;
     private List<ChannelType> _functionChannels = [];
     private string _functionName = "";
 
-    private CSharpEmitter(ResolvedWorld resolved)
+    private CSharpEmitter(ResolvedWorld resolved, WitResolver resolver)
     {
         _resolved = resolved;
+        _resolver = resolver;
         _packagesWithVersions = [.. resolved.ImportedInterfaces.Concat(resolved.ExportedInterfaces)
-            .Where(static @interface => !@interface.IsInline)
+            .Where(static @interface => !@interface.HasPlainName)
             .Select(static @interface => @interface.Package).Distinct()
             .GroupBy(static package => $"{package.Namespace}:{package.Name}").Where(static versions => versions.Count() > 1).Select(static versions => versions.Key)];
+
+        // The first one with a name gets it, so the order is always the same.
+        foreach (bool hasPlainName in new[] { false, true })
+        {
+            resolved.ImportedInterfaces.Where(@interface => @interface.HasPlainName == hasPlainName).ToList().ForEach(@interface => GetBinding(@interface, isExport: false));
+            resolved.ExportedInterfaces.Where(@interface => @interface.HasPlainName == hasPlainName).ToList().ForEach(@interface => GetBinding(@interface, isExport: true));
+        }
     }
 
     /// <summary>An imported or exported interface, or the functions of the world, and the C# class for it.</summary>
@@ -63,10 +76,17 @@ internal sealed class CSharpEmitter
         public string ExportPrefix => Scope is WitInterface ? Name + "#" : "";
     }
 
-    public static IReadOnlyList<(string Name, string Text)> Emit(ResolvedWorld resolved)
+    public static IReadOnlyList<(string Name, string Text)> Emit(ResolvedWorld resolved, WitResolver resolver)
     {
-        var emitter = new CSharpEmitter(resolved);
+        var emitter = new CSharpEmitter(resolved, resolver);
         emitter.EmitWorld();
+        emitter.AddRuntimeFile("WitRuntime");
+        if (emitter._usesErrorContext)
+        {
+            // Apps import all functions that are declared, so this is only there if it's necessary.
+            emitter.AddRuntimeFile("WitErrorContext");
+        }
+
         return emitter._files;
     }
 
@@ -79,17 +99,21 @@ internal sealed class CSharpEmitter
 
         foreach (WitInterface exported in _resolved.ExportedInterfaces)
         {
-            // The host of the runtime exports it for Main.
-            if (exported.Package.Namespace != "wasi" || exported.Package.Name != "cli" || exported.Name != "run")
+            // The host of the runtime exports this one for Main.
+            if (exported.Id != "wasi:cli/run@0.3.0")
             {
                 EmitScope(GetBinding(exported, isExport: true), exported.Types, exported.Functions);
             }
         }
 
         WitWorld world = _resolved.World;
-        if (world.Types.Count > 0 || _resolved.ImportedFunctions.Count > 0)
+        foreach (WitWorld declaring in _resolved.AllWorlds)
         {
-            EmitScope(GetBinding(world, isExport: false), world.Types, _resolved.ImportedFunctions);
+            List<WitFunction> functions = declaring == world ? _resolved.ImportedFunctions : [];
+            if (declaring.Types.Count > 0 || functions.Count > 0)
+            {
+                EmitScope(GetBinding(declaring, isExport: false), declaring.Types, functions);
+            }
         }
 
         if (_resolved.ExportedFunctions.Count > 0)
@@ -99,7 +123,7 @@ internal sealed class CSharpEmitter
 
         var writer = new CodeWriter();
         writer.Line("// The linker needs this to make a component.");
-        writer.Line($"[assembly: global::System.Reflection.AssemblyMetadata(\"WasmComponentType\", @\"{ComponentTypeWriter.Write(_resolved).Replace("\"", "\"\"")}\")]");
+        writer.Line($"[assembly: global::System.Reflection.AssemblyMetadata(\"WasmComponentType\", @\"{ComponentTypeWriter.Write(_resolved, _resolver).Replace("\"", "\"\"")}\")]");
         writer.Line();
         writer.Open("namespace WitBindings");
         EmitClass(writer, "internal static class WitBindingTypes", _types);
@@ -121,30 +145,49 @@ internal sealed class CSharpEmitter
     private void AddFile(string name, CodeWriter content) =>
         _files.Add((name + ".g.cs", "// <auto-generated/>\n#nullable enable\n#pragma warning disable\n\n" + content));
 
+    private void AddRuntimeFile(string name)
+    {
+        using Stream stream = typeof(CSharpEmitter).Assembly.GetManifestResourceStream(name + ".cs")!;
+        using var reader = new StreamReader(stream);
+        _files.Add((name + ".g.cs", reader.ReadToEnd()));
+    }
+
     // ---- Names
 
     private Binding GetBinding(WitScope scope, bool isExport)
     {
-        string ns = $"{Pascal(scope.Package.Namespace)}.{Pascal(scope.Package.Name)}";
-        if (_packagesWithVersions.Contains($"{scope.Package.Namespace}:{scope.Package.Name}"))
+        if (_bindings.TryGetValue((scope, isExport), out Binding? binding))
         {
-            ns += ".V" + new string([.. scope.Package.Version!.Select(static c => char.IsLetterOrDigit(c) ? c : '_')]);
+            return binding;
         }
 
+        WitPackage package = (scope as WitInterface)?.World?.Package ?? scope.Package;
+        string ns = $"{Pascal(package.Namespace)}.{Pascal(package.Name)}";
+        if (_packagesWithVersions.Contains($"{package.Namespace}:{package.Name}"))
+        {
+            ns += ".V" + new string([.. package.Version!.Select(static c => char.IsLetterOrDigit(c) ? c : '_')]);
+        }
+
+        string className = Pascal(scope.Name);
         if (scope is WitWorld)
         {
-            return new Binding(scope, isExport, ns, Pascal(scope.Name) + (isExport ? "Exports" : "Imports"));
+            className += isExport ? "Exports" : "Imports";
         }
-
-        if (isExport && _resolved.ImportedInterfaces.Contains((WitInterface)scope))
+        else if (scope.Types.Any(type => Pascal(type.Name) == className) || scope.Functions.Any(function => GetMethodName(function, "") == className))
         {
-            ns += ".Exports";
+            // A member can't have the name of its class.
+            className += "Interface";
         }
 
-        // A member can't have the name of its class.
-        string className = Pascal(scope.Name);
-        bool isTaken = scope.Types.Any(type => Pascal(type.Name) == className) || scope.Functions.Any(function => GetMethodName(function, "") == className);
-        return new Binding(scope, isExport, ns, isTaken ? className + "Interface" : className);
+        // An interface can be both imported and exported. The name that a world gives to one can also be that of another one.
+        while (!_bindingNames.Add($"{ns}.{className}"))
+        {
+            ns += isExport ? ".Exports" : ".Imports";
+        }
+
+        binding = new Binding(scope, isExport, ns, className);
+        _bindings.Add((scope, isExport), binding);
+        return binding;
     }
 
     private Binding GetOwner(TypeDefinition definition, bool isExport)
@@ -225,6 +268,10 @@ internal sealed class CSharpEmitter
                     brackets -= 2;
                 }
                 return element.Insert(brackets, "[]");
+            case MapType map:
+                return $"global::System.Collections.Generic.Dictionary<{GetCSharpType(map.Key, isExport)}, {GetCSharpType(map.Value, isExport)}>";
+            case ErrorContextType:
+                return "global::WitBindings.WitErrorContext";
             case OptionType { Element: OptionType } option:
                 return $"global::WitBindings.WitOption<{GetCSharpType(option.Element, isExport)}>";
             case OptionType option:
@@ -254,7 +301,7 @@ internal sealed class CSharpEmitter
     private static bool IsClass(WitType type) => type switch
     {
         PrimitiveType primitive => primitive.Kind == PrimitiveKind.String,
-        ListType or ChannelType or HandleType => true,
+        ListType or MapType or ErrorContextType or ChannelType or HandleType => true,
         DefinedType { Definition: CasesDefinition { Kind: CasesKind.Variant } } => true,
         _ => false,
     };
@@ -280,11 +327,21 @@ internal sealed class CSharpEmitter
         string expression;
         switch (type)
         {
+            case ListType { Length: int length } list:
+                expression = $"new WitFixedLengthList<{GetCSharpType(list.Element, isExport)}>({GetConverter(list.Element, isExport)}, {length})";
+                break;
             case ListType { Element: PrimitiveType { Kind: not (PrimitiveKind.Bool or PrimitiveKind.Char or PrimitiveKind.String) } } list:
                 expression = $"new WitBlittableList<{GetCSharpType(list.Element, isExport)}>()";
                 break;
             case ListType list:
                 expression = $"new WitList<{GetCSharpType(list.Element, isExport)}>({GetConverter(list.Element, isExport)})";
+                break;
+            case MapType map:
+                expression = $"new WitMap<{GetCSharpType(map.Key, isExport)}, {GetCSharpType(map.Value, isExport)}>({GetConverter(map.Key, isExport)}, {GetConverter(map.Value, isExport)})";
+                break;
+            case ErrorContextType:
+                _usesErrorContext = true;
+                expression = "new WitErrorContextType()";
                 break;
             case OptionType option:
                 string optionKind = option.Element is OptionType ? "OfOption" : IsClass(option.Element) ? "OfClass" : "OfStruct";
@@ -557,11 +614,7 @@ internal sealed class CSharpEmitter
             EmitType(writer, binding, type);
         }
 
-        foreach (WitFunction function in functions)
-        {
-            EmitFunction(writer, binding, function, "");
-        }
-
+        EmitFunctions(writer, binding, functions, "");
         writer.Close();
         writer.Close();
         AddFile($"{binding.Namespace}.{binding.ClassName}", writer);
@@ -651,17 +704,80 @@ internal sealed class CSharpEmitter
 
         writer.Line($"private protected override void DropHandle(int handle) => {dropImport}(handle);");
         writer.Line();
-        foreach (WitFunction function in resource.Functions)
-        {
-            EmitFunction(writer, binding, function, name);
-        }
-
+        EmitFunctions(writer, binding, resource.Functions, name);
         writer.Close();
     }
 
     // ---- Functions
 
-    private void EmitFunction(CodeWriter writer, Binding binding, WitFunction function, string className)
+    private void EmitFunctions(CodeWriter writer, Binding binding, IReadOnlyList<WitFunction> functions, string className)
+    {
+        foreach (WitFunction function in functions)
+        {
+            WitFunction? GetAccessor(AccessorKind accessor) => functions.FirstOrDefault(other => other.Accessor == accessor && other.Name == function.Name && other.Kind == function.Kind);
+            if (function.Accessor == AccessorKind.Set)
+            {
+                // It is emitted with the getter.
+                if (GetAccessor(AccessorKind.Get) is null)
+                {
+                    throw new WitError($"The property '{function.Name}' has no getter", binding.Scope.Source, 0);
+                }
+
+                continue;
+            }
+
+            writer.Docs(function.Docs);
+            if (function.Accessor == AccessorKind.Get)
+            {
+                EmitProperty(writer, binding, function, GetAccessor(AccessorKind.Set), className);
+            }
+            else if (binding.IsExport)
+            {
+                string declaration = function.Kind == FunctionKind.Constructor ? className :
+                    $"{GetReturnType(function, isExport: true)} {GetMethodName(function, className)}";
+                string modifiers = function.Kind is FunctionKind.Constructor or FunctionKind.Method ? "public partial" : "public static partial";
+                writer.Line($"{modifiers} {declaration}({GetParameterList(function, isExport: true)});");
+                EmitExport(binding, function, className);
+            }
+            else
+            {
+                EmitImport(writer, binding, function, className);
+            }
+
+            writer.Line();
+        }
+    }
+
+    private void EmitProperty(CodeWriter writer, Binding binding, WitFunction getter, WitFunction? setter, string className)
+    {
+        string modifiers = getter.Kind == FunctionKind.Method ? "public" : "public static";
+        string declaration = $"{GetReturnType(getter, binding.IsExport)} {GetMethodName(getter, className)}";
+        if (binding.IsExport)
+        {
+            writer.Line($"{modifiers} partial {declaration} {{ get; {(setter is null ? "" : "set; ")}}}");
+            EmitExport(binding, getter, className);
+            if (setter is not null)
+            {
+                EmitExport(binding, setter, className);
+            }
+
+            return;
+        }
+
+        writer.Open($"{modifiers} unsafe {declaration}");
+        writer.Open("get");
+        EmitImportBody(writer, binding, getter);
+        writer.Close();
+        if (setter is not null)
+        {
+            writer.Open("set");
+            EmitImportBody(writer, binding, setter);
+            writer.Close();
+        }
+        writer.Close();
+    }
+
+    private void StartFunction(Binding binding, WitFunction function)
     {
         _binding = binding;
         _functionName = function.CoreName;
@@ -671,32 +787,14 @@ internal sealed class CSharpEmitter
             CanonicalAbi.FindChannels(parameter.Type, _functionChannels);
         }
         CanonicalAbi.FindChannels(function.Result, _functionChannels);
-
-        writer.Docs(function.Docs);
-        if (binding.IsExport)
-        {
-            EmitExport(writer, binding, function, className);
-        }
-        else
-        {
-            EmitImport(writer, function, className);
-        }
-
-        writer.Line();
     }
 
     private string GetParameterList(WitFunction function, bool isExport) => string.Join(", ",
         function.Parameters.Skip(function.Kind == FunctionKind.Method ? 1 : 0).Select(parameter => $"{GetCSharpType(parameter.Type, isExport)} {Camel(parameter.Name)}"));
 
-    private void EmitImport(CodeWriter writer, WitFunction function, string className)
+    private void EmitImport(CodeWriter writer, Binding binding, WitFunction function, string className)
     {
         const bool IsExport = false;
-        WitType[] parameterTypes = [.. function.Parameters.Select(static parameter => parameter.Type)];
-        List<CoreType> flatParameters = Flatten(parameterTypes);
-        List<CoreType> flatResult = Flatten([function.Result]);
-        bool isIndirect = flatParameters.Count > (function.IsAsync ? CanonicalAbi.MaxFlatAsyncParameters : CanonicalAbi.MaxFlatParameters);
-        bool hasResultPointer = function.IsAsync ? function.Result is not null : flatResult.Count > CanonicalAbi.MaxFlatResults;
-
         string parameters = GetParameterList(function, IsExport);
         string returnType = GetReturnType(function, IsExport);
         if (function.Kind == FunctionKind.Constructor)
@@ -716,6 +814,20 @@ internal sealed class CSharpEmitter
             writer.Open($"public {(function.Kind == FunctionKind.Method ? "" : "static ")}unsafe {returnType} {GetMethodName(function, className)}({parameters})");
         }
 
+        EmitImportBody(writer, binding, function);
+        writer.Close();
+    }
+
+    private void EmitImportBody(CodeWriter writer, Binding binding, WitFunction function)
+    {
+        const bool IsExport = false;
+        StartFunction(binding, function);
+        WitType[] parameterTypes = [.. function.Parameters.Select(static parameter => parameter.Type)];
+        List<CoreType> flatParameters = Flatten(parameterTypes);
+        List<CoreType> flatResult = Flatten([function.Result]);
+        bool isIndirect = flatParameters.Count > (function.IsAsync ? CanonicalAbi.MaxFlatAsyncParameters : CanonicalAbi.MaxFlatParameters);
+        bool hasResultPointer = function.IsAsync ? function.Result is not null : flatResult.Count > CanonicalAbi.MaxFlatResults;
+        string returnType = GetReturnType(function, IsExport);
         if (function.IsAsync)
         {
             writer.Open("if (cancellationToken.IsCancellationRequested)");
@@ -731,7 +843,7 @@ internal sealed class CSharpEmitter
 
         var importParameters = new List<string>();
         var importArguments = new List<string>();
-        string GetArgument(int i) => i == 0 && function.Kind == FunctionKind.Method ? "this" : Camel(function.Parameters[i].Name);
+        string GetArgument(int i) => i == 0 && function.Kind == FunctionKind.Method ? "this" : function.Accessor == AccessorKind.Set ? "value" : Camel(function.Parameters[i].Name);
         if (isIndirect)
         {
             int[] offsets = CanonicalAbi.GetFieldOffsets(parameterTypes);
@@ -778,7 +890,7 @@ internal sealed class CSharpEmitter
         }
         else
         {
-            if (function.Kind == FunctionKind.Constructor)
+            if (function.Kind == FunctionKind.Constructor && function.Result is HandleType)
             {
                 writer.Line($"return new global::WitBindings.WitResourceHandle({call});");
             }
@@ -803,7 +915,14 @@ internal sealed class CSharpEmitter
                 }
 
                 string value = converter + (hasResultPointer ? ".Load(result, null)" : ".Lift(ref flatReader, null)");
-                writer.Line($"{(returnType == "void" ? "" : "return ")}{value}{(function.Result is ResultType ? ".GetValueOrThrow()" : "")};");
+                if (function.Kind == FunctionKind.Constructor)
+                {
+                    writer.Line($"return new global::WitBindings.WitResourceHandle({value}.GetValueOrThrow().TakeHandle());");
+                }
+                else
+                {
+                    writer.Line($"{(returnType == "void" ? "" : "return ")}{value}{(function.Result is ResultType ? ".GetValueOrThrow()" : "")};");
+                }
             }
 
             writer.Close();
@@ -811,20 +930,14 @@ internal sealed class CSharpEmitter
             writer.Line("memory.Free();");
             writer.Close();
         }
-
-        writer.Close();
     }
 
-    private void EmitExport(CodeWriter writer, Binding binding, WitFunction function, string className)
+    private void EmitExport(Binding binding, WitFunction function, string className)
     {
         const bool IsExport = true;
-        string parameterList = GetParameterList(function, IsExport);
-        string returnType = GetReturnType(function, IsExport);
+        StartFunction(binding, function);
         string method = GetMethodName(function, className);
         string owner = className.Length == 0 ? binding.FullName : $"{binding.FullName}.{className}";
-        writer.Line(function.Kind == FunctionKind.Constructor ? $"public partial {className}({parameterList});" :
-            $"public {(function.Kind == FunctionKind.Method ? "" : "static ")}partial {returnType} {method}({parameterList});");
-
         WitType[] parameterTypes = [.. function.Parameters.Select(static parameter => parameter.Type)];
         List<CoreType> flatParameters = Flatten(parameterTypes);
         List<CoreType> flatResult = Flatten([function.Result]);
@@ -862,7 +975,13 @@ internal sealed class CSharpEmitter
 
         bool isMethod = function.Kind == FunctionKind.Method;
         string arguments = string.Join(", ", Enumerable.Range(0, parameterTypes.Length).Skip(isMethod ? 1 : 0).Select(static i => $"a{i}"));
-        string invocation = function.Kind == FunctionKind.Constructor ? $"new {owner}({arguments})" : $"{(isMethod ? "a0" : owner)}.{method}({arguments})";
+        string member = $"{(isMethod ? "a0" : owner)}.{method}";
+        string invocation = function.Kind == FunctionKind.Constructor ? $"new {owner}({arguments})" : function.Accessor switch
+        {
+            AccessorKind.Get => member,
+            AccessorKind.Set => $"{member} = {arguments}",
+            _ => $"{member}({arguments})",
+        };
         var result = function.Result as ResultType;
         bool hasValue = (result is null ? function.Result : result.Ok) is not null;
         if (function.IsAsync)

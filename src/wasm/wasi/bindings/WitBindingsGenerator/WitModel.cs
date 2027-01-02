@@ -15,10 +15,21 @@ internal sealed class PrimitiveType(PrimitiveKind kind) : WitType
     public PrimitiveKind Kind { get; } = kind;
 }
 
-internal sealed class ListType(WitType element) : WitType
+internal sealed class ListType(WitType element, int? length) : WitType
 {
     public WitType Element { get; } = element;
+
+    /// <summary>The number of elements, if the type has a fixed length.</summary>
+    public int? Length { get; } = length;
 }
+
+internal sealed class MapType(WitType key, WitType value) : WitType
+{
+    public WitType Key { get; } = key;
+    public WitType Value { get; } = value;
+}
+
+internal sealed class ErrorContextType : WitType;
 
 internal sealed class OptionType(WitType element) : WitType
 {
@@ -75,13 +86,19 @@ internal abstract class WitScope(WitPackage package, string name, string? docs, 
     public List<UseDeclaration> Uses { get; } = [];
 }
 
-internal sealed class WitInterface(WitPackage package, string name, string? docs, WitSource source, bool isInline) : WitScope(package, name, docs, source)
+/// <param name="package">The package that the names in the interface refer to.</param>
+/// <param name="world">The world that has an import or export with its own name for the interface.</param>
+/// <param name="original">The interface that this one is a copy of, because it is imported or exported with another name.</param>
+internal sealed class WitInterface(WitPackage package, string name, string? docs, WitSource source, WitWorld? world = null, WitInterface? original = null) : WitScope(package, name, docs, source)
 {
-    /// <summary>Whether a world declares the interface in an import or export.</summary>
-    public bool IsInline { get; } = isInline;
+    public WitWorld? World { get; } = world;
+    public WitInterface? Original { get; } = original;
+
+    /// <summary>Whether the name is only that of an import or export of a world, and not that of an interface in a package.</summary>
+    public bool HasPlainName => World is not null;
 
     /// <summary>The name of the interface in the canonical ABI, such as <c>wasi:http/types@0.3.0</c>.</summary>
-    public string Id => IsInline ? Name : $"{Package.Namespace}:{Package.Name}/{Name}{(Package.Version is null ? "" : "@" + Package.Version)}";
+    public string Id => HasPlainName ? Name : $"{Package.Namespace}:{Package.Name}/{Name}{(Package.Version is null ? "" : "@" + Package.Version)}";
 
     /// <summary>Where the body is in the source.</summary>
     public int BodyStart { get; set; }
@@ -93,17 +110,23 @@ internal sealed class WitWorld(WitPackage package, string name, string? docs, Wi
     public List<WorldItem> Items { get; } = [];
     public List<IncludeDeclaration> Includes { get; } = [];
 
-    /// <summary>Where the types, uses, functions and inline interfaces are in the source.</summary>
-    public List<(int Start, int End)> Declarations { get; } = [];
+    /// <summary>Where the types are in the source.</summary>
+    public List<(int Start, int End)> TypeDeclarations { get; } = [];
 }
 
 /// <summary>An import or export of an interface or a function.</summary>
-internal sealed class WorldItem(bool isExport, WitFunction? function, WitInterface? inlineInterface, InterfaceReference? reference)
+/// <param name="name">The name that the world gives it. It is null for an interface with its own name.</param>
+internal sealed class WorldItem(bool isExport, string? name, WitFunction? function, WitInterface? inlineInterface, InterfaceReference? reference)
 {
     public bool IsExport { get; } = isExport;
+    public string? Name { get; } = name;
     public WitFunction? Function { get; } = function;
     public WitInterface? InlineInterface { get; } = inlineInterface;
     public InterfaceReference? Reference { get; } = reference;
+
+    /// <summary>Where the function or the inline interface is in the source, without its name.</summary>
+    public int Start { get; set; }
+    public int End { get; set; }
 }
 
 internal sealed class InterfaceReference(string? @namespace, string? package, string? version, string name, int position)
@@ -121,9 +144,12 @@ internal sealed class UseDeclaration(InterfaceReference target, IReadOnlyList<(s
     public IReadOnlyList<(string Name, string Alias)> Names { get; } = names;
 }
 
-internal sealed class IncludeDeclaration(InterfaceReference target)
+/// <param name="target">The world.</param>
+/// <param name="names">The names of its imports and exports that are different here.</param>
+internal sealed class IncludeDeclaration(InterfaceReference target, IReadOnlyDictionary<string, string> names)
 {
     public InterfaceReference Target { get; } = target;
+    public IReadOnlyDictionary<string, string> Names { get; } = names;
 }
 
 internal sealed class WitPackage(string @namespace, string name, string? version)
@@ -185,27 +211,36 @@ internal sealed class ResourceDefinition(WitScope owner, string name, string? do
 
 internal enum FunctionKind { Freestanding, Method, Static, Constructor }
 
-internal sealed class WitFunction(string name, string? docs, FunctionKind kind, bool isAsync, ResourceDefinition? resource, IReadOnlyList<WitField> parameters, WitType? result)
+internal enum AccessorKind { None, Get, Set }
+
+internal sealed class WitFunction(string name, string? docs, FunctionKind kind, bool isAsync, ResourceDefinition? resource, IReadOnlyList<WitField> parameters, WitType? result, AccessorKind accessor = AccessorKind.None)
 {
     /// <summary>The name in the source.</summary>
     public string Name { get; } = name;
     public string? Docs { get; } = docs;
     public FunctionKind Kind { get; } = kind;
     public bool IsAsync { get; } = isAsync;
+
+    /// <summary>Whether the function gets or sets a property.</summary>
+    public AccessorKind Accessor { get; } = accessor;
     public ResourceDefinition? Resource { get; } = resource;
 
     /// <summary>The parameters. The first one of a method is the resource.</summary>
     public IReadOnlyList<WitField> Parameters { get; } = parameters;
     public WitType? Result { get; set; } = result;
 
+    public WitFunction WithName(string name) => name == Name ? this : new WitFunction(name, Docs, Kind, IsAsync, Resource, Parameters, Result, Accessor);
+
     /// <summary>The name in the canonical ABI, such as <c>[static]response.new</c>.</summary>
     public string CoreName => Kind switch
     {
-        FunctionKind.Method => $"[method]{Resource!.Name}.{Name}",
-        FunctionKind.Static => $"[static]{Resource!.Name}.{Name}",
+        FunctionKind.Method => $"[method]{AccessorPrefix}{Resource!.Name}.{Name}",
+        FunctionKind.Static => $"[static]{AccessorPrefix}{Resource!.Name}.{Name}",
         FunctionKind.Constructor => $"[constructor]{Resource!.Name}",
-        _ => Name,
+        _ => AccessorPrefix + Name,
     };
+
+    private string AccessorPrefix => Accessor switch { AccessorKind.Get => "[get]", AccessorKind.Set => "[set]", _ => "" };
 }
 
 internal sealed class WitSource(string path, string text)

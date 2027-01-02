@@ -118,7 +118,13 @@ namespace WitBindings
             }
         }
 
-        internal static T FromIndex<T>(int index) where T : WitExportedResource => (T)s_resources[index]!;
+        internal static T FromIndex<T>(int index) where T : WitExportedResource
+        {
+            lock (s_resources)
+            {
+                return (T)s_resources[index]!;
+            }
+        }
 
         internal static T FromHandle<T>(int handle, int index) where T : WitExportedResource
         {
@@ -132,14 +138,18 @@ namespace WitBindings
             ObjectDisposedException.ThrowIf(_isDisposed, this);
             if (_index == 0)
             {
-                if (s_freeIndices.TryPop(out _index))
+                // Streams and futures are written by other threads, if there are any.
+                lock (s_resources)
                 {
-                    s_resources[_index] = this;
-                }
-                else
-                {
-                    _index = s_resources.Count;
-                    s_resources.Add(this);
+                    if (s_freeIndices.TryPop(out _index))
+                    {
+                        s_resources[_index] = this;
+                    }
+                    else
+                    {
+                        _index = s_resources.Count;
+                        s_resources.Add(this);
+                    }
                 }
 
                 _handle = NewHandle(_index);
@@ -156,9 +166,14 @@ namespace WitBindings
 
         internal static void Destroy(int index)
         {
-            WitExportedResource resource = s_resources[index]!;
-            s_resources[index] = null;
-            s_freeIndices.Push(index);
+            WitExportedResource resource;
+            lock (s_resources)
+            {
+                resource = s_resources[index]!;
+                s_resources[index] = null;
+                s_freeIndices.Push(index);
+            }
+
             resource._index = 0;
             resource.Dispose();
         }
@@ -187,6 +202,7 @@ namespace WitBindings
     {
         private static readonly WitMemory s_result = new();
         private readonly List<nint> _allocations = [];
+        private List<Action>? _freeActions;
 
         public byte* Allocate(int size, int alignment)
         {
@@ -194,6 +210,9 @@ namespace WitBindings
             _allocations.Add((nint)allocation);
             return (byte*)allocation;
         }
+
+        /// <summary>Adds something to do when the other side doesn't need the values anymore.</summary>
+        public void OnFree(Action action) => (_freeActions ??= []).Add(action);
 
         public void Free()
         {
@@ -203,6 +222,8 @@ namespace WitBindings
             }
 
             _allocations.Clear();
+            _freeActions?.ForEach(static action => action());
+            _freeActions = null;
         }
 
         /// <summary>
@@ -388,6 +409,101 @@ namespace WitBindings
             for (int i = 0; i < length; i++)
             {
                 element.Store(items + i * element.Size, value[i], memory);
+            }
+
+            return items;
+        }
+    }
+
+    /// <summary>Lists with a fixed length. They contain their elements, and not a pointer to them.</summary>
+    internal sealed unsafe class WitFixedLengthList<T>(WitType<T> element, int length) : WitType<T[]>
+    {
+        public override int Size => length * element.Size;
+        public override int Alignment => element.Alignment;
+        public override int FlatCount => length * element.FlatCount;
+
+        public override T[] Load(byte* source, WitCall? call)
+        {
+            var value = new T[length];
+            for (int i = 0; i < length; i++)
+            {
+                value[i] = element.Load(source + i * element.Size, call);
+            }
+
+            return value;
+        }
+
+        public override void Store(byte* destination, T[] value, WitMemory memory)
+        {
+            CheckLength(value);
+            for (int i = 0; i < length; i++)
+            {
+                element.Store(destination + i * element.Size, value[i], memory);
+            }
+        }
+
+        public override T[] Lift(ref WitFlat flat, WitCall? call)
+        {
+            var value = new T[length];
+            for (int i = 0; i < length; i++)
+            {
+                value[i] = element.Lift(ref flat, call);
+            }
+
+            return value;
+        }
+
+        public override void Lower(ref WitFlat flat, T[] value, WitMemory memory)
+        {
+            CheckLength(value);
+            for (int i = 0; i < length; i++)
+            {
+                element.Lower(ref flat, value[i], memory);
+            }
+        }
+
+        private void CheckLength(T[] value)
+        {
+            if (value.Length != length)
+            {
+                throw new ArgumentException($"The array must have {length} elements, but it has {value.Length}.");
+            }
+        }
+    }
+
+    /// <summary>Maps, which are lists of tuples with a key and a value.</summary>
+    internal sealed unsafe class WitMap<TKey, TValue>(WitType<TKey> key, WitType<TValue> value) : WitSequence<Dictionary<TKey, TValue>> where TKey : notnull
+    {
+        private readonly int _alignment = Math.Max(key.Alignment, value.Alignment);
+        private readonly int _valueOffset = AlignUp(key.Size, value.Alignment);
+
+        private int ItemSize => AlignUp(_valueOffset + value.Size, _alignment);
+
+        private static int AlignUp(int offset, int alignment) => (offset + alignment - 1) / alignment * alignment;
+
+        protected override Dictionary<TKey, TValue> LoadItems(byte* items, int length, WitCall? call)
+        {
+            var map = new Dictionary<TKey, TValue>(length);
+            for (int i = 0; i < length; i++)
+            {
+                // The last value counts if a key is there more than once.
+                byte* item = items + i * ItemSize;
+                map[key.Load(item, call)] = value.Load(item + _valueOffset, call);
+            }
+
+            return map;
+        }
+
+        protected override byte* Copy(Dictionary<TKey, TValue> map, WitMemory memory, out int length)
+        {
+            length = map.Count;
+            byte* items = memory.Allocate(length * ItemSize, _alignment);
+            byte* item = items;
+            foreach ((TKey itemKey, TValue itemValue) in map)
+            {
+                key.Store(item, itemKey, memory);
+                value.Store(item + _valueOffset, itemValue, memory);
+                item += ItemSize;
             }
 
             return items;
@@ -1159,11 +1275,11 @@ namespace WitBindings
             }
 
             public void OnReturned() => OnWriteCompleted();
-            public void OnWriteStarted() => _pendingCount++;
+            public void OnWriteStarted() => Interlocked.Increment(ref _pendingCount);
 
             public void OnWriteCompleted()
             {
-                if (--_pendingCount == 0)
+                if (Interlocked.Decrement(ref _pendingCount) == 0)
                 {
                     _completion.TrySetResult();
                 }

@@ -96,17 +96,136 @@ public class WitBindingsGeneratorTests
         Assert.Equal(2, GetErrors(Generate(ShapesWit).Compilation).Length);
     }
 
+    [Theory]
+    // A list with a fixed length contains its elements.
+    [InlineData("f: func(a: list<u16, 3>) -> list<u8, 4>", "a:b/i f: void (int, int, int, void*)")]
+    [InlineData("f: func(a: list<u64, 17>)", "a:b/i f: void (void*)")]
+    [InlineData("f: async func(a: tuple<u8, list<f32, 3>>)", "a:b/i [async-lower]f: uint (int, float, float, float)")]
+    [InlineData("f: func(a: result<list<u8, 2>, u64>)", "a:b/i f: void (int, long, int)")]
+    // A map is a list.
+    [InlineData("f: func(a: map<string, u64>, b: u8) -> map<char, bool>", "a:b/i f: void (int, int, int, void*)")]
+    [InlineData("f: func(a: error-context) -> error-context", "a:b/i f: int (int)")]
+    [InlineData("f: func(a: error-context) -> error-context", "$root [error-context-drop]: void (int)")]
+    [InlineData("resource r { constructor(a: u8) -> result<r, string>; }", "a:b/i [constructor]r: void (int, void*)")]
+    [InlineData("type %u8 = string; f: func(a: %u8, b: u8)", "a:b/i f: void (int, int, int)")]
+    [InlineData("p: get() -> u64; p: set(v: u64) -> result<_, string>", "a:b/i [get]p: long ()")]
+    [InlineData("p: get() -> u64; p: set(v: u64) -> result<_, string>", "a:b/i [set]p: void (long, void*)")]
+    [InlineData("resource r { p: static get() -> u8; q: get() -> string; }", "a:b/i [static][get]r.p: int ()")]
+    [InlineData("resource r { p: static get() -> u8; q: get() -> string; }", "a:b/i [method][get]r.q: void (int, void*)")]
+    public void TypesHaveTheLayoutOfTheCanonicalAbi(string item, string import)
+    {
+        (Compilation compilation, ImmutableArray<Diagnostic> diagnostics) = Generate($"package a:b; interface i {{ {item}{(item[^1] == '}' ? "" : ";")} }} world w {{ import i; export i; }}");
+
+        Assert.Empty(diagnostics);
+        Assert.Contains(import, GetNativeMethods(compilation, "DllImportAttribute"));
+        // Only the implementations of the exports are missing.
+        Assert.All(GetErrors(compilation), static error => Assert.Contains(error.Id, new[] { "CS8795", "CS9248", "CS9275" }));
+    }
+
+    [Fact]
+    public void TypesHaveNaturalSignatures()
+    {
+        const string Wit = """
+            package a:b;
+            interface i {
+              resource r { constructor(name: string) -> result<r, string>; size: get() -> u32; size: set(value: u32) -> result<_, error-context>; }
+              f: async func(a: map<string, list<u8, 4>>) -> result<_, error-context>;
+            }
+            world w { import i; }
+            """;
+        const string Source = """
+            using System.Collections.Generic;
+            using System.Threading.Tasks;
+            using A.B;
+            using WitBindings;
+            class C
+            {
+                static async Task<string> M()
+                {
+                    using var r = new I.R("name");
+                    r.Size += 2;
+                    try { await I.FAsync(new Dictionary<string, byte[]> { ["a"] = [1, 2, 3, 4] }); return ""; }
+                    catch (WitException<WitErrorContext> e) { return e.Error.DebugMessage; }
+                }
+            }
+            """;
+
+        Assert.Empty(GetErrors(Generate(Wit, Source).Compilation));
+        // Apps import everything that is declared, and hosts don't need to have these functions.
+        Assert.DoesNotContain("error-context", string.Concat(GetNativeMethods(Generate(ShapesWit).Compilation, "DllImportAttribute")));
+    }
+
+    [Fact]
+    public void InterfaceCanBeImportedWithSeveralNames()
+    {
+        const string Wit = """
+            package a:b;
+            interface store { resource bucket { get: func() -> u8; } open: func() -> bucket; }
+            world w { import primary: store; import secondary: store; import store; export store: store; }
+            """;
+        const string Source = """
+            namespace A.B.Exports
+            {
+                static partial class Store
+                {
+                    public static partial Bucket Open() => new();
+                    sealed partial class Bucket { public partial byte Get() { using var b = Primary.Open(); return b.Get(); } }
+                }
+            }
+            """;
+
+        Compilation compilation = Generate(Wit, Source).Compilation;
+        Assert.Empty(GetErrors(compilation));
+        string[] imports = GetNativeMethods(compilation, "DllImportAttribute");
+        Assert.Contains("primary open: int ()", imports);
+        Assert.Contains("secondary [resource-drop]bucket: void (int)", imports);
+        Assert.Contains("a:b/store [method]bucket.get: int (int)", imports);
+        Assert.Contains("[export]store [resource-new]bucket: int (int)", imports);
+        Assert.Contains("store#open: int ()", GetNativeMethods(compilation, "UnmanagedCallersOnlyAttribute"));
+        // These are different resources.
+        Assert.NotEmpty(GetErrors(Generate(Wit, Source.Replace("using var b =", "using A.B.Secondary.Bucket b =")).Compilation));
+
+        string type = GetComponentType(compilation);
+        Assert.Contains("import %primary: %store;", type);
+        Assert.Contains("export %store: %store;", type);
+    }
+
+    [Fact]
+    public void WorldCanBeIncludedWithOtherNames()
+    {
+        (Compilation compilation, ImmutableArray<Diagnostic> diagnostics) = Generate(
+            ("wit/app.wit", "package a:app; world app { include b:lib/base with { f as f2, i as i2, s as s2 } export f: func(); }"),
+            ("wit/deps/lib.wit", """
+                package b:lib;
+                interface store { type t = u64; get: func() -> t; }
+                world base {
+                  use store.{t as time};
+                  record pair { a: time, b: u8 }
+                  import f: func(p: pair) -> time;
+                  import i: interface { g: func(); }
+                  export s: store;
+                }
+                """));
+
+        Assert.Empty(diagnostics);
+        string[] imports = GetNativeMethods(compilation, "DllImportAttribute");
+        Assert.Contains("$root f2: long (long, int)", imports);
+        Assert.Contains("i2 g: void ()", imports);
+        Assert.Equal(["f: void ()", "s2#get: long ()"], GetNativeMethods(compilation, "UnmanagedCallersOnlyAttribute"));
+        string type = GetComponentType(compilation);
+        Assert.Contains("use b:lib/store.{%t as %time};", type);
+        Assert.Contains("export %s2: b:lib/store;", type);
+    }
+
     [Fact]
     public void ComponentTypeContainsOnlyPackagesThatTheLinkerDoesNotKnow()
     {
-        AttributeData attribute = Generate(
+        string type = GetComponentType(Generate(
             ("wit/app.wit", "package a:app; world app { import b:lib/things@0.1.0; import wasi:clocks/monotonic-clock@0.3.0; }"),
             ("wit/deps/lib.wit", "package b:lib@0.1.0; interface things { do: func(); }"),
             ("wit/deps/clocks.wit", "package wasi:clocks@0.3.0; interface monotonic-clock { now: func() -> u64; }"))
-            .Compilation.Assembly.GetAttributes().Single(static attribute => attribute.AttributeClass!.Name == "AssemblyMetadataAttribute");
+            .Compilation);
 
-        Assert.Equal("WasmComponentType", attribute.ConstructorArguments[0].Value);
-        string type = (string)attribute.ConstructorArguments[1].Value!;
         Assert.Contains("import wasi:clocks/monotonic-clock@0.3.0;", type);
         Assert.Contains("package b:lib@0.1.0", type);
         Assert.DoesNotContain("package wasi:clocks", type);
@@ -135,10 +254,14 @@ public class WitBindingsGeneratorTests
     [InlineData("package a:b;\ninterface i { f: func() }", "';'", 1, 24)]
     [InlineData("package a:b;\n/* world w {}", "comment", 1, 0)]
     [InlineData("world w {}", "package", 0, 0)]
-    [InlineData("package a:b;\ninterface i {\n  f: func(a: list<u8, 4>);\n}\nworld w { import i; }", "fixed length", 2, 20)]
+    [InlineData("package a:b;\ninterface i {\n  f: func(a: list<u8, 0>);\n}\nworld w { import i; }", "'0'", 2, 22)]
+    [InlineData("package a:b;\ninterface i {\n  f: func(a: map<f32, u8>);\n}\nworld w { import i; }", "keys", 2, 17)]
+    [InlineData("package a:b;\ninterface i {\n  resource r { constructor() -> result<u8>; }\n}\nworld w { import i; }", "'r'", 2, 32)]
+    [InlineData("package a:b;\nworld v { include w; }\nworld w { include v; }", "includes itself", 1, 18)]
+    [InlineData("package a:b;\nworld v { import f: func(); }\nworld w {\n  include v;\n  import f: func();\n}", "'f'", 4, 12)]
     public void ErrorsHaveAPosition(string wit, string message, int line, int column)
     {
-        Diagnostic diagnostic = Assert.Single(Generate(wit).Diagnostics);
+        Diagnostic diagnostic = Assert.Single(Generate([("a.wit", wit)], source: "", world: wit.Contains("world v") ? "w" : "").Diagnostics);
 
         Assert.Equal("WIT0001", diagnostic.Id);
         Assert.Contains(message, diagnostic.GetMessage());
@@ -158,6 +281,13 @@ public class WitBindingsGeneratorTests
                 }))
             .Order(StringComparer.Ordinal)
             .ToArray();
+
+    private static string GetComponentType(Compilation compilation)
+    {
+        AttributeData attribute = compilation.Assembly.GetAttributes().Single(static attribute => attribute.AttributeClass!.Name == "AssemblyMetadataAttribute");
+        Assert.Equal("WasmComponentType", attribute.ConstructorArguments[0].Value);
+        return (string)attribute.ConstructorArguments[1].Value!;
+    }
 
     private static Diagnostic[] GetErrors(Compilation compilation) =>
         compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();

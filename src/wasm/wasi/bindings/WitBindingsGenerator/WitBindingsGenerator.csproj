@@ -21,8 +21,8 @@
 
   <ItemGroup>
     <Compile Include="*.cs" />
-    <!-- This is compiled with the bindings, not with the generator. -->
-    <EmbeddedResource Include="Runtime\WitRuntime.cs" LogicalName="WitRuntime.cs" />
+    <!-- These are compiled with the bindings, not with the generator. -->
+    <EmbeddedResource Include="Runtime\*.cs" LogicalName="%(Filename)%(Extension)" />
     <Compile Include="$(CoreLibSharedDir)System\Runtime\CompilerServices\IsExternalInit.cs" Link="Common\System\Runtime\CompilerServices\IsExternalInit.cs" />
   </ItemGroup>
 

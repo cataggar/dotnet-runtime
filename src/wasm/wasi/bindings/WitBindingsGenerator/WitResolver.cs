@@ -19,6 +19,12 @@ internal sealed class ResolvedWorld(WitWorld world)
 
     /// <summary>The world and those that it includes.</summary>
     public List<WitWorld> AllWorlds { get; } = [];
+
+    /// <summary>The items of these worlds that have a name of their own, and that name in this world.</summary>
+    public List<(WitWorld Owner, WorldItem Item, string Name)> NamedItems { get; } = [];
+
+    /// <summary>The interfaces that are imported or exported with other names.</summary>
+    public HashSet<WitInterface> Originals { get; } = [];
 }
 
 /// <summary>Finds the declarations that the names in WIT files refer to.</summary>
@@ -71,7 +77,7 @@ internal sealed class WitResolver
         }
 
         var resolved = new ResolvedWorld(worlds[0]);
-        AddWorld(resolved, worlds[0], []);
+        AddWorld(resolved, worlds[0], static name => name, []);
 
         // Interfaces that are only used by others are imported, unless the world exports them.
         foreach (WitInterface imported in resolved.ImportedInterfaces.ToArray())
@@ -92,13 +98,9 @@ internal sealed class WitResolver
         return resolved;
     }
 
-    private void AddWorld(ResolvedWorld resolved, WitWorld world, HashSet<WitWorld> visited)
+    private void AddWorld(ResolvedWorld resolved, WitWorld world, Func<string, string> getName, HashSet<WitWorld> including)
     {
-        if (!visited.Add(world))
-        {
-            return;
-        }
-
+        including.Add(world);
         foreach (IncludeDeclaration include in world.Includes)
         {
             WitPackage package = FindPackage(include.Target, world);
@@ -107,23 +109,57 @@ internal sealed class WitResolver
                 throw new WitError($"There is no world '{include.Target.Name}' in '{package.Id}'", world.Source, include.Target.Position);
             }
 
-            AddWorld(resolved, included, visited);
+            if (including.Contains(included))
+            {
+                throw new WitError($"The world '{included.Name}' includes itself", world.Source, include.Target.Position);
+            }
+
+            AddWorld(resolved, included, name => getName(include.Names.TryGetValue(name, out string? alias) ? alias : name), including);
         }
 
-        ResolveScope(world);
-        resolved.AllWorlds.Add(world);
+        including.Remove(world);
+        if (!resolved.AllWorlds.Contains(world))
+        {
+            ResolveScope(world);
+            resolved.AllWorlds.Add(world);
+        }
+
         foreach (WorldItem item in world.Items)
         {
+            List<WitInterface> interfaces = item.IsExport ? resolved.ExportedInterfaces : resolved.ImportedInterfaces;
+            if (item.Name is null)
+            {
+                Add(interfaces, FindInterface(item.Reference!, world));
+                continue;
+            }
+
+            // A world can be included more than once.
+            string name = getName(item.Name);
+            if (resolved.NamedItems.Any(other => other.Name == name && other.Item == item))
+            {
+                continue;
+            }
+
+            if (resolved.NamedItems.Any(other => other.Name == name && other.Item.IsExport == item.IsExport && other.Item.Function?.Accessor == item.Function?.Accessor))
+            {
+                throw new WitError($"There is more than one {(item.IsExport ? "export" : "import")} '{name}'", world.Source, item.Start);
+            }
+
+            resolved.NamedItems.Add((world, item, name));
             if (item.Function is not null)
             {
                 ResolveFunction(item.Function, world);
-                (item.IsExport ? resolved.ExportedFunctions : resolved.ImportedFunctions).Add(item.Function);
+                (item.IsExport ? resolved.ExportedFunctions : resolved.ImportedFunctions).Add(item.Function.WithName(name));
+                continue;
             }
-            else
+
+            WitInterface original = item.InlineInterface ?? FindInterface(item.Reference!, world);
+            if (item.Reference is not null)
             {
-                WitInterface target = item.InlineInterface ?? FindInterface(item.Reference!, world);
-                Add(item.IsExport ? resolved.ExportedInterfaces : resolved.ImportedInterfaces, target);
+                resolved.Originals.Add(original);
             }
+
+            Add(interfaces, original.HasPlainName && original.Name == name ? original : WitParser.Copy(original, name, world));
         }
     }
 
@@ -166,7 +202,7 @@ internal sealed class WitResolver
             throw new WitError($"{(packages.Length == 0 ? "There is no package" : "There is more than one version of the package")} '{new WitPackage(reference.Namespace!, reference.Package, reference.Version).Id}'", scope.Source, reference.Position);
     }
 
-    private WitInterface FindInterface(InterfaceReference reference, WitScope scope)
+    public WitInterface FindInterface(InterfaceReference reference, WitScope scope)
     {
         if (reference.Package is null && _fileUses[scope.Source].TryGetValue(reference.Name, out InterfaceReference? alias))
         {
@@ -248,7 +284,9 @@ internal sealed class WitResolver
         switch (type)
         {
             case ListType list:
-                return new ListType(Resolve(list.Element, scope));
+                return new ListType(Resolve(list.Element, scope), list.Length);
+            case MapType map:
+                return new MapType(map.Key, Resolve(map.Value, scope));
             case OptionType option:
                 return new OptionType(Resolve(option.Element, scope));
             case ResultType result:

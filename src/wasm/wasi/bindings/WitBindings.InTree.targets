@@ -13,7 +13,7 @@
                       ReferenceOutputAssembly="false"
                       SetTargetFramework="TargetFramework=netstandard2.0"
                       GlobalPropertiesToRemove="TargetOS;TargetArchitecture;RuntimeIdentifier;SelfContained;PublishReadyToRun" />
-    <AdditionalFiles Include="@(Wit)" WitWorld="%(Wit.World)" />
+    <AdditionalFiles Include="@(Wit)" WitWorld="%(World)" />
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="WitWorld" />
   </ItemGroup>
 

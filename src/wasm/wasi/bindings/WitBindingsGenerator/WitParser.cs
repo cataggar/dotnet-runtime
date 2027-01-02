@@ -1,7 +1,9 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace Microsoft.Interop.Wit;
@@ -79,6 +81,16 @@ internal sealed class WitParser
         return parser._fileUses;
     }
 
+    /// <summary>Copies an interface for an import or export with another name, which has types of its own.</summary>
+    public static WitInterface Copy(WitInterface original, string name, WitWorld world)
+    {
+        var copy = new WitInterface(original.Package, name, original.Docs, original.Source, world, original.HasPlainName ? null : original);
+        var parser = new WitParser(original.Source, []) { _position = original.BodyStart };
+        parser.Next();
+        parser.ParseInterfaceBody(copy);
+        return copy;
+    }
+
     private WitPackage GetPackage((string Namespace, string Name, string? Version) name)
     {
         var package = new WitPackage(name.Namespace, name.Name, name.Version);
@@ -120,7 +132,7 @@ internal sealed class WitParser
             }
             else if (TryTake("interface"))
             {
-                var declared = new WitInterface(package, TakeIdentifier(), docs, _source, isInline: false);
+                var declared = new WitInterface(package, TakeIdentifier(), docs, _source);
                 ParseInterfaceBody(declared);
                 if (isEnabled)
                 {
@@ -149,6 +161,11 @@ internal sealed class WitParser
         bool isEnabled = true;
         while (TryTake("@"))
         {
+            if (_token == "external-id")
+            {
+                throw Error("'@external-id' is not supported");
+            }
+
             isEnabled &= TakeIdentifier() != "unstable";
             Take("(");
             while (_token != ")")
@@ -197,21 +214,27 @@ internal sealed class WitParser
                 if (isEnabled)
                 {
                     world.Items.Add(item);
-                    if (item.Reference is null)
-                    {
-                        world.Declarations.Add((start, _tokenStart));
-                    }
                 }
             }
             else if (TryTake("include"))
             {
-                var include = new IncludeDeclaration(ParseReference());
+                InterfaceReference target = ParseReference();
+                var names = new Dictionary<string, string>();
                 if (TryTake("with"))
                 {
-                    throw Error("'include' with other names is not supported");
+                    Take("{");
+                    foreach ((string name, string alias) in ParseNames())
+                    {
+                        names[name] = alias;
+                    }
+                    TryTake(";");
+                }
+                else
+                {
+                    Take(";");
                 }
 
-                Take(";");
+                var include = new IncludeDeclaration(target, names);
                 if (isEnabled)
                 {
                     world.Includes.Add(include);
@@ -223,9 +246,11 @@ internal sealed class WitParser
                 _position = position;
                 _token = token;
                 _docs = docs;
-                if (ParseScopeItem(world))
+                int typeCount = world.Types.Count;
+                ParseScopeItem(world);
+                if (world.Types.Count > typeCount)
                 {
-                    world.Declarations.Add((start, _tokenStart));
+                    world.TypeDeclarations.Add((start, _tokenStart));
                 }
             }
         }
@@ -235,25 +260,35 @@ internal sealed class WitParser
 
     private WorldItem ParseWorldItem(WitWorld world, bool isExport, string? docs)
     {
-        // This is 'name: func', 'name: interface' or a reference, which can also have a colon.
+        // This is 'name: func', 'name: interface', 'name: reference' or a reference, which can also have a colon.
         int start = _tokenStart;
         int position = _position;
         string token = _token;
         string name = TakeIdentifier();
-        if (TryTake(":"))
+        bool isPackage = _token == ":" && IsPackageName();
+        if (!isPackage && TryTake(":"))
         {
+            int itemStart = _tokenStart;
+            WorldItem item;
             if (TryTake("interface"))
             {
-                var inline = new WitInterface(world.Package, name, docs, _source, isInline: true);
+                var inline = new WitInterface(world.Package, name, docs, _source, world);
                 ParseInterfaceBody(inline);
-                return new WorldItem(isExport, null, inline, null);
+                item = new WorldItem(isExport, name, null, inline, null);
+            }
+            else if (_token is "func" or "async" || IsAccessor)
+            {
+                item = new WorldItem(isExport, name, ParseFunction(name, docs, null, FunctionKind.Freestanding), null, null);
+            }
+            else
+            {
+                item = new WorldItem(isExport, name, null, null, ParseReference());
+                Take(";");
             }
 
-            if (_token is "func" or "async")
-            {
-                WitFunction function = ParseFunction(name, docs, null, FunctionKind.Freestanding);
-                return new WorldItem(isExport, function, null, null);
-            }
+            item.Start = itemStart;
+            item.End = _tokenStart;
+            return item;
         }
 
         _tokenStart = start;
@@ -261,11 +296,24 @@ internal sealed class WitParser
         _token = token;
         InterfaceReference reference = ParseReference();
         Take(";");
-        return new WorldItem(isExport, null, null, reference);
+        return new WorldItem(isExport, null, null, null, reference);
     }
 
-    // A type, a use or a function. Returns false if it's an unstable feature.
-    private bool ParseScopeItem(WitScope scope)
+    // Whether the colon at the current position is the one in 'namespace:package/name'.
+    private bool IsPackageName()
+    {
+        int position = SkipTrivia(_position, out _);
+        while (position < _text.Length && (char.IsLetterOrDigit(_text[position]) || _text[position] is '-' or '%'))
+        {
+            position++;
+        }
+
+        position = SkipTrivia(position, out _);
+        return position < _text.Length && _text[position] == '/';
+    }
+
+    // A type, a use or a function.
+    private void ParseScopeItem(WitScope scope)
     {
         string? docs = _docs;
         bool isEnabled = ParseGates();
@@ -298,8 +346,6 @@ internal sealed class WitParser
                 }
                 break;
         }
-
-        return isEnabled;
     }
 
     // Whether this is a declaration such as 'record name', and not a function that is named 'record'.
@@ -314,6 +360,14 @@ internal sealed class WitParser
         InterfaceReference target = ParseReference();
         Take(".");
         Take("{");
+        List<(string, string)> names = ParseNames();
+        Take(";");
+        return new UseDeclaration(target, names);
+    }
+
+    // The rest of '{name, name as alias}'.
+    private List<(string Name, string Alias)> ParseNames()
+    {
         var names = new List<(string, string)>();
         while (!TryTake("}"))
         {
@@ -324,8 +378,8 @@ internal sealed class WitParser
                 Take(",");
             }
         }
-        Take(";");
-        return new UseDeclaration(target, names);
+
+        return names;
     }
 
     private TypeDefinition ParseType(WitScope scope, string? docs)
@@ -389,14 +443,19 @@ internal sealed class WitParser
             if (name == "constructor" && _token == "(")
             {
                 List<WitField> parameters = ParseFields("(", ")");
-                if (_token == "->")
+                WitType result = new UnresolvedType(resource.Name, isBorrow: false, _tokenStart);
+                if (TryTake("->"))
                 {
-                    throw Error("Constructors that can fail are not supported");
+                    int start = _tokenStart;
+                    result = ParseType();
+                    if (result is not ResultType { Ok: UnresolvedType { IsBorrow: false } created } || created.Name != resource.Name)
+                    {
+                        throw new WitError($"The constructor can only return a result with '{resource.Name}'", _source, start);
+                    }
                 }
 
                 Take(";");
-                function = new WitFunction(name, docs, FunctionKind.Constructor, isAsync: false, resource, parameters,
-                    new UnresolvedType(resource.Name, isBorrow: false, _tokenStart));
+                function = new WitFunction(name, docs, FunctionKind.Constructor, isAsync: false, resource, parameters, result);
             }
             else
             {
@@ -414,7 +473,17 @@ internal sealed class WitParser
     private WitFunction ParseFunction(string name, string? docs, ResourceDefinition? resource, FunctionKind kind)
     {
         bool isAsync = TryTake("async");
-        Take("func");
+        AccessorKind accessor = AccessorKind.None;
+        if (!isAsync && IsAccessor)
+        {
+            accessor = _token == "get" ? AccessorKind.Get : AccessorKind.Set;
+            Next();
+        }
+        else
+        {
+            Take("func");
+        }
+
         List<WitField> parameters = ParseFields("(", ")");
         if (kind == FunctionKind.Method)
         {
@@ -423,7 +492,17 @@ internal sealed class WitParser
 
         WitType? result = TryTake("->") ? ParseType() : null;
         Take(";");
-        return new WitFunction(name, docs, kind, isAsync, resource, parameters, result);
+        return new WitFunction(name, docs, kind, isAsync, resource, parameters, result, accessor);
+    }
+
+    // Whether the next token is one of the keywords for properties. These are also names.
+    private bool IsAccessor
+    {
+        get
+        {
+            int position = SkipTrivia(_position, out _);
+            return _token is "get" or "set" && position < _text.Length && _text[position] == '(';
+        }
     }
 
     private List<WitField> ParseFields(string start, string end)
@@ -449,7 +528,13 @@ internal sealed class WitParser
     private WitType ParseType()
     {
         int start = _tokenStart;
+        bool isKeyword = !_token.StartsWith("%", StringComparison.Ordinal);
         string name = TakeIdentifier();
+        if (!isKeyword)
+        {
+            return new UnresolvedType(name, isBorrow: false, start);
+        }
+
         switch (name)
         {
             case "bool": return new PrimitiveType(PrimitiveKind.Bool);
@@ -469,12 +554,25 @@ internal sealed class WitParser
             case "list":
                 Take("<");
                 WitType element = ParseType();
-                if (_token == ",")
-                {
-                    throw Error("Lists with a fixed length are not supported");
-                }
+                int? length = TryTake(",") ? TakeLength() : null;
                 Take(">");
-                return new ListType(element);
+                return new ListType(element, length);
+
+            case "map":
+                Take("<");
+                int keyStart = _tokenStart;
+                WitType key = ParseType();
+                Take(",");
+                WitType value = ParseType();
+                Take(">");
+                if (key is not PrimitiveType { Kind: not (PrimitiveKind.F32 or PrimitiveKind.F64) })
+                {
+                    throw new WitError("The keys of a map must be integers, strings, 'char' or 'bool'", _source, keyStart);
+                }
+                return new MapType(key, value);
+
+            case "error-context":
+                return new ErrorContextType();
 
             case "option":
                 Take("<");
@@ -523,10 +621,6 @@ internal sealed class WitParser
                 var handle = new UnresolvedType(TakeIdentifier(), isBorrow: name == "borrow", start);
                 Take(">");
                 return handle;
-
-            case "map" when _token == "<":
-            case "error-context":
-                throw new WitError($"The type '{name}' is not supported", _source, start);
 
             default:
                 return new UnresolvedType(name, isBorrow: false, start);
@@ -611,6 +705,17 @@ internal sealed class WitParser
 
         Next();
         return identifier.TrimStart('%');
+    }
+
+    private int TakeLength()
+    {
+        if (!int.TryParse(_token, NumberStyles.None, CultureInfo.InvariantCulture, out int length) || length == 0)
+        {
+            throw Error($"Expected a length instead of '{_token}'");
+        }
+
+        Next();
+        return length;
     }
 
     private WitError Error(string message) => new(message, _source, _tokenStart);

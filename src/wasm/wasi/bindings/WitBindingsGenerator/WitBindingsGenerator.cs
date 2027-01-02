@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Immutable;
-using System.IO;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -42,12 +41,10 @@ public sealed class WitBindingsGenerator : IIncrementalGenerator
             {
                 var resolver = new WitResolver(files.Select(static file => new WitSource(file.Path, file.Text)));
                 ResolvedWorld world = resolver.ResolveWorld(files.Select(static file => file.World).FirstOrDefault(static world => world.Length > 0));
-                foreach ((string name, string text) in CSharpEmitter.Emit(world))
+                foreach ((string name, string text) in CSharpEmitter.Emit(world, resolver))
                 {
                     context.AddSource(name, SourceText.From(text, Encoding.UTF8));
                 }
-
-                context.AddSource("WitRuntime.g.cs", SourceText.From(GetRuntimeSource(), Encoding.UTF8));
             }
             catch (WitError e)
             {
@@ -65,12 +62,5 @@ public sealed class WitBindingsGenerator : IIncrementalGenerator
 
         LinePosition position = SourceText.From(error.File.Text).Lines.GetLinePosition(error.Position);
         return Location.Create(error.File.Path, new TextSpan(error.Position, 0), new LinePositionSpan(position, position));
-    }
-
-    private static string GetRuntimeSource()
-    {
-        using Stream stream = typeof(WitBindingsGenerator).Assembly.GetManifestResourceStream("WitRuntime.cs")!;
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
     }
 }
