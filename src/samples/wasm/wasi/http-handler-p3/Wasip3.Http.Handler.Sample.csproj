@@ -6,12 +6,7 @@
     <WasiVersion>0.3</WasiVersion>
   </PropertyGroup>
 
-  <Target Name="AddHandlerExport" BeforeTargets="_WasiCoreCLRCompileRelinkSources">
-    <ItemGroup>
-      <_WasiRelinkNativeSource Include="handler.cpp" CompileFlags="-DASSEMBLY_NAME=\&quot;$(AssemblyName)\&quot;" />
-      <_WasiRelinkExtraLinkFlag Include="-Wl,--component-type,&quot;$(MSBuildProjectDirectory)\handler.wit&quot;" />
-      <_WasiRelinkExtraLinkFlag Include="&quot;-Wl,--export=[async-lift]wasi:http/handler@0.3.0#handle&quot;" />
-      <_WasiRelinkExtraLinkFlag Include="&quot;-Wl,--export=[callback][async-lift]wasi:http/handler@0.3.0#handle&quot;" />
-    </ItemGroup>
-  </Target>
+  <ItemGroup>
+    <WasmComponentTypeWit Include="handler.wit" />
+  </ItemGroup>
 </Project>

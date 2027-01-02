@@ -317,6 +317,8 @@ namespace ILCompiler
                     PInvokeModules = Get(_command.DirectPInvoke),
                     PInvokeModuleLists = Get(_command.DirectPInvokeList),
                     ExcludedWasmImports = Get(_command.ExcludeWasmImport),
+                    UnmanagedEntryPointAssemblies = Get(_command.UnmanagedEntryPointsAssemblies),
+                    EntryAssembly = Get(_command.EntryAssembly),
                     // The normalized name, so that platform attributes match regardless of how
                     // --targetos was spelled on the command line.
                     TargetOS = targetOS.ToString().ToLowerInvariant(),

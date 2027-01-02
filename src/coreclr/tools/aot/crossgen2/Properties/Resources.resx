@@ -315,6 +315,12 @@
   <data name="ExcludeWasmImportOption" xml:space="preserve">
     <value>WebAssembly import of P/Invokes with WasmImportLinkage that the host does not have, as a module or module!name. Calling them fails at run time</value>
   </data>
+  <data name="UnmanagedEntryPointsAssembliesOption" xml:space="preserve">
+    <value>With --generate-portable-callhelpers, export the unmanaged entrypoints of a given assembly from the module. The exports initialize the runtime with --entryassembly</value>
+  </data>
+  <data name="EntryAssemblyOption" xml:space="preserve">
+    <value>Path of the application's main assembly at run time, for --generateunmanagedentrypoints</value>
+  </data>
   <data name="DirectPInvokeOption" xml:space="preserve">
     <value>PInvoke to call directly</value>
   </data>

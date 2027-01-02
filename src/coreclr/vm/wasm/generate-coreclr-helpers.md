@@ -48,6 +48,15 @@ the same option, or methods with such a call fail when they are entered.
 The object is a fixed generator output, so deleting it causes an incremental relink to
 regenerate it. When no supported imports exist, the object defines no import table.
 
+## Exports of the module
+
+`--generateunmanagedentrypoints <assembly>` makes the `[UnmanagedCallersOnly]` methods of an assembly that have an
+entry point exports of the module. An assembly with an `AssemblyMetadata` attribute for the key `WasmComponentType` is
+treated the same way, and the text of the attribute is written to `component-types/<assembly>.wit`. The names of the
+exports are written to `callhelpers-exports.txt`, for the options of the linker. The exports call
+`WasiHost_InitializeRuntime` with the path in `--entryassembly` first, because the host of the module can call them
+before anything else.
+
 ## The shared QCall/FCall table
 
 `callhelpers.o` contains an entrypoint table for the scanned P/Invokes, as well as

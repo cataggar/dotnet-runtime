@@ -4,6 +4,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection.Metadata;
+using System.Text;
 
 using ILCompiler.DependencyAnalysis;
 using ILCompiler.DependencyAnalysis.Wasm;
@@ -32,6 +35,13 @@ namespace ILCompiler.PortableCallHelpers
         /// them all.
         /// </summary>
         public IReadOnlyList<string> ExcludedWasmImports { get; init; } = [];
+        /// <summary>
+        /// The simple names of the assemblies whose [UnmanagedCallersOnly] methods with an entry point are exports of the
+        /// module. The host of the module calls them, possibly before anything else, so they initialize the runtime.
+        /// </summary>
+        public IReadOnlyList<string> UnmanagedEntryPointAssemblies { get; init; } = [];
+        /// <summary>The path of the assembly that the exports initialize the runtime for.</summary>
+        public string EntryAssembly { get; init; }
         public string TargetOS { get; init; }
     }
 
@@ -54,6 +64,17 @@ namespace ILCompiler.PortableCallHelpers
     {
         public const string CallHelpersObjectFileName = "callhelpers.o";
 
+        /// <summary>The names of the exports of <see cref="PortableCallHelpersGeneratorOptions.UnmanagedEntryPointAssemblies"/>, one in each line.</summary>
+        public const string ExportsFileName = "callhelpers-exports.txt";
+
+        /// <summary>
+        /// The directory for the component types that assemblies have in an <see cref="System.Reflection.AssemblyMetadataAttribute"/>
+        /// with the key <see cref="ComponentTypeMetadataKey"/>, as WIT files that are named after the assemblies.
+        /// </summary>
+        public const string ComponentTypesDirectoryName = "component-types";
+
+        private const string ComponentTypeMetadataKey = "WasmComponentType";
+
         private const string CompilationUnitPrefix = "callhelpers";
 
         public static int Run(ReadyToRunCompilerContext context, PortableCallHelpersGeneratorOptions options, Logger logger)
@@ -71,6 +92,9 @@ namespace ILCompiler.PortableCallHelpers
                 // nothing, which would silently drop every method guarded by SupportedOSPlatform.
                 if (string.IsNullOrEmpty(options.TargetOS))
                     throw new LogAsErrorException("--generate-portable-callhelpers needs a target OS to match platform attributes against.");
+
+                if (options.UnmanagedEntryPointAssemblies.Count > 0 && string.IsNullOrEmpty(options.EntryAssembly))
+                    throw new LogAsErrorException("--generateunmanagedentrypoints needs --entryassembly to initialize the runtime with.");
 
                 Generate(context, options, log, logger);
                 return 0;
@@ -142,10 +166,74 @@ namespace ILCompiler.PortableCallHelpers
                 options.PInvokeModules, pinvokes, options.PInvokeModuleLists);
             PInvokeTableGenerator.PrepareCallbacks(callbacks);
 
+            var moduleExports = new HashSet<PInvokeCallback>();
+            var exportingAssemblies = new HashSet<string>(options.UnmanagedEntryPointAssemblies, StringComparer.OrdinalIgnoreCase);
+            if (options.EntryAssembly is not null)
+                exportingAssemblies.UnionWith(WriteComponentTypes(context, options.OutputDirectory, log));
+
+            foreach (PInvokeCallback callback in callbacks)
+            {
+                if (callback.IsExport && exportingAssemblies.Contains(callback.AssemblyName))
+                    moduleExports.Add(callback);
+            }
+
             NodeFactory factory = CreateWasmObjectFactory(context, compilationGroup);
-            WriteObjectIfDifferent(Path.Combine(options.OutputDirectory, CallHelpersObjectFileName), log,
-                s => WasmCallHelpersObject.Emit(s, factory, pinvokes, pinvokeTable, callbacks, signatures.Values,
-                    internalCallCollector.Signatures.Values, log, logger));
+            WriteFileIfDifferent(Path.Combine(options.OutputDirectory, CallHelpersObjectFileName), log,
+                s => WasmCallHelpersObject.Emit(s, factory, pinvokes, pinvokeTable, callbacks, moduleExports, options.EntryAssembly,
+                    signatures.Values, internalCallCollector.Signatures.Values, log, logger));
+
+            if (options.EntryAssembly is not null)
+            {
+                WriteFileIfDifferent(Path.Combine(options.OutputDirectory, ExportsFileName), log, s =>
+                {
+                    using var writer = new StreamWriter(s, leaveOpen: true);
+                    foreach (PInvokeCallback callback in callbacks)
+                    {
+                        if (moduleExports.Contains(callback))
+                            writer.WriteLine(callback.EntryPoint);
+                    }
+                });
+            }
+        }
+
+        /// <summary>
+        /// Writes the component types of the input assemblies, and returns the names of the assemblies that have one. Source
+        /// generators can add the attribute, but can't write files.
+        /// </summary>
+        private static List<string> WriteComponentTypes(ReadyToRunCompilerContext context, string outputDirectory, InteropLogger log)
+        {
+            string directory = Path.Combine(outputDirectory, ComponentTypesDirectoryName);
+            var assemblies = new List<string>();
+            foreach (string simpleName in context.InputFilePaths.Keys)
+            {
+                EcmaModule module = context.GetModuleForSimpleName(simpleName);
+                MetadataReader reader = module.MetadataReader;
+                foreach (CustomAttributeHandle handle in reader.GetAssemblyDefinition().GetCustomAttributes())
+                {
+                    if (!reader.GetAttributeNamespaceAndName(handle, out StringHandle attributeNamespace, out StringHandle attributeName) ||
+                        !reader.StringComparer.Equals(attributeNamespace, "System.Reflection") ||
+                        !reader.StringComparer.Equals(attributeName, nameof(System.Reflection.AssemblyMetadataAttribute)))
+                        continue;
+
+                    CustomAttributeValue<TypeDesc> value = reader.GetCustomAttribute(handle).DecodeValue(new CustomAttributeTypeProvider(module));
+                    if (value.FixedArguments.Length == 2 && value.FixedArguments[0].Value is ComponentTypeMetadataKey && value.FixedArguments[1].Value is string componentType)
+                    {
+                        assemblies.Add(simpleName);
+                        WriteFileIfDifferent(Path.Combine(directory, simpleName + ".wit"), log, s => s.Write(Encoding.UTF8.GetBytes(componentType)));
+                    }
+                }
+            }
+
+            if (Directory.Exists(directory))
+            {
+                foreach (string file in Directory.GetFiles(directory, "*.wit"))
+                {
+                    if (!assemblies.Contains(Path.GetFileNameWithoutExtension(file)))
+                        File.Delete(file);
+                }
+            }
+
+            return assemblies;
         }
 
         private static NodeFactory CreateWasmObjectFactory(ReadyToRunCompilerContext context,
@@ -159,11 +247,11 @@ namespace ILCompiler.PortableCallHelpers
                 genericCycleDepthCutoff: -1, genericCycleBreadthCutoff: -1);
 
         /// <summary>
-        /// Writes a generated object to <paramref name="path"/> only when it differs from what is
+        /// Writes a generated file to <paramref name="path"/> only when it differs from what is
         /// already there, so that an unchanged file keeps its timestamp and does not retrigger the
         /// native link that consumes it.
         /// </summary>
-        private static void WriteObjectIfDifferent(string path, InteropLogger log, Action<Stream> emit)
+        private static void WriteFileIfDifferent(string path, InteropLogger log, Action<Stream> emit)
         {
             using var buffer = new MemoryStream();
             emit(buffer);

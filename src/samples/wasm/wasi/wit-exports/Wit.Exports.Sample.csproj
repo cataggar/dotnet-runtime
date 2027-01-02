@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>$(NetCoreAppCurrent)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <!-- Set WasiLinkerPath too. See src/wasm/wasi/README.md. -->
+    <WasiVersion>0.3</WasiVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Wit Include="greeter.wit" />
+  </ItemGroup>
+
+  <Import Project="$(RepoRoot)src\wasm\wasi\bindings\WitBindings.InTree.targets" />
+</Project>

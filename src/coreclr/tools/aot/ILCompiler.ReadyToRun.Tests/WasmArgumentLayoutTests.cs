@@ -1909,6 +1909,82 @@ public class WasmArgumentLayoutTests
         }
     }
 
+    /// <summary>
+    /// The host of the module can call the exports of an assembly before anything else, so they initialize the runtime. The
+    /// option chooses the assemblies, or a component type in the assembly itself.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void PortableCallHelpersGeneratorListsModuleExports(bool useOption, bool hasComponentType)
+    {
+        const string ComponentType = "package a:b; world w { export f: func(); }";
+        string source = $$"""
+            using System.Reflection;
+            using System.Runtime.InteropServices;
+
+            {{(hasComponentType ? $"[assembly: AssemblyMetadata(\"WasmComponentType\", \"{ComponentType}\")]" : "")}}
+
+            public static class Exports
+            {
+                [UnmanagedCallersOnly(EntryPoint = "[async-lift]a:b/c@1.0.0#d")]
+                public static int Handle(int value) => value;
+
+                [UnmanagedCallersOnly]
+                public static int NotExported(int value) => value;
+            }
+            """;
+
+        string workingDirectory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        Directory.CreateDirectory(workingDirectory);
+
+        try
+        {
+            string inputAssembly = CompileCallbackAssembly(source, Path.Combine(workingDirectory, "Callbacks.dll"));
+            string outputDirectory = Path.Combine(workingDirectory, "generated");
+            string componentTypesDirectory = Path.Combine(outputDirectory, PortableCallHelpersGenerator.ComponentTypesDirectoryName);
+            Directory.CreateDirectory(componentTypesDirectory);
+            File.WriteAllText(Path.Combine(componentTypesDirectory, "Removed.wit"), "");
+
+            var options = new PortableCallHelpersGeneratorOptions
+            {
+                OutputDirectory = outputDirectory,
+                TargetOS = "wasi",
+                UnmanagedEntryPointAssemblies = useOption ? ["Callbacks"] : [],
+                EntryAssembly = "App.dll",
+            };
+
+            var log = new StringWriter();
+            Assert.True(PortableCallHelpersGenerator.Run(
+                WasmTestHelpers.CreateContext(inputAssembly), options, new Logger(log, isVerbose: false)) == 0, log.ToString());
+
+            bool isExported = useOption || hasComponentType;
+            Assert.Equal(isExported ? ["[async-lift]a:b/c@1.0.0#d"] : [],
+                File.ReadAllLines(Path.Combine(outputDirectory, PortableCallHelpersGenerator.ExportsFileName)));
+
+            WasmObjectSymbols symbols = ReadWasmObjectSymbols(File.ReadAllBytes(
+                Path.Combine(outputDirectory, PortableCallHelpersGenerator.CallHelpersObjectFileName)));
+            Assert.Equal(Signature([I32], [I32]), symbols.DefinedFunctions["[async-lift]a:b/c@1.0.0#d"]);
+            Assert.Equal(isExported, symbols.ImportedFunctions.ContainsKey("WasiHost_InitializeRuntime"));
+
+            Assert.Equal(hasComponentType ? ["Callbacks.wit"] : [],
+                Directory.GetFiles(componentTypesDirectory).Select(Path.GetFileName));
+            if (hasComponentType)
+                Assert.Equal(ComponentType, File.ReadAllText(Path.Combine(componentTypesDirectory, "Callbacks.wit")));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(workingDirectory, recursive: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
     [Theory]
     [InlineData("[UnmanagedCallersOnly(EntryPoint = \"cb_export\")]", true)]
     [InlineData("[UnmanagedCallersOnly]", false)]

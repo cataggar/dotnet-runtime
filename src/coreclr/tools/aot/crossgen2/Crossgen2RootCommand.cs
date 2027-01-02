@@ -112,6 +112,10 @@ namespace ILCompiler
             new("--exclude-wasm-import") { DefaultValueFactory = _ => Array.Empty<string>(), Description = SR.ExcludeWasmImportOption };
         public Option<string> GenerateWasmDataObject { get; } =
             new("--generate-wasm-data-object") { Description = SR.GenerateWasmDataObjectOption };
+        public Option<string[]> UnmanagedEntryPointsAssemblies { get; } =
+            new("--generateunmanagedentrypoints") { DefaultValueFactory = _ => Array.Empty<string>(), Description = SR.UnmanagedEntryPointsAssembliesOption };
+        public Option<string> EntryAssembly { get; } =
+            new("--entryassembly") { Description = SR.EntryAssemblyOption };
         public Option<string[]> DirectPInvoke { get; } =
             new("--directpinvoke") { DefaultValueFactory = _ => Array.Empty<string>(), Description = SR.DirectPInvokeOption };
         public Option<string[]> DirectPInvokeList { get; } =
@@ -238,6 +242,8 @@ namespace ILCompiler
             Options.Add(PrintReproInstructions);
             Options.Add(GeneratePortableCallHelpers);
             Options.Add(ExcludeWasmImport);
+            Options.Add(UnmanagedEntryPointsAssemblies);
+            Options.Add(EntryAssembly);
             Options.Add(GenerateWasmDataObject);
             Options.Add(DirectPInvoke);
             Options.Add(DirectPInvokeList);

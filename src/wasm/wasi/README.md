@@ -92,10 +92,19 @@ way. The host can then call them again while earlier calls wait, and all calls r
 wasmtime serve -W exceptions=y -S p3,cli,http --dir . corerun
 ```
 
+- An export is an `[UnmanagedCallersOnly]` method whose entry point has the name of the function in the canonical ABI, such
+  as `[async-lift]wasi:http/handler@0.3.0#handle`. As with NativeAOT, set `WasmComponentTypeWit` to a WIT file with the
+  world. An assembly can also contain that text in an `AssemblyMetadata` attribute with the key `WasmComponentType`. The
+  exports initialize the runtime, so `Main` doesn't have to run.
+- Only an asynchronous export can be called first. The runtime reads files when it starts, and WASI 0.3 doesn't let a
+  synchronous export wait. For the same reason, a synchronous export fails if it needs an assembly that isn't loaded yet.
+- Managed code can't implement the `cabi_post_` functions, because the component model doesn't let them call imports.
 - With ReadyToRun, `wasmtime serve` also needs `-O pooling-allocator=n`, because the image is too large for the default
   limits.
 - The sample contains the bindings. The generator of `wit-bindgen` for C# doesn't use the event loop of .NET, so exports
   can't wait for `Task.Delay`, for example.
+- [`bindings`](bindings/README.md) has a prototype of a source generator for WIT files that does. The
+  [`wit-exports`](../../samples/wasm/wasi/wit-exports) sample uses it.
 
 #### Threads
 
